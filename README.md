@@ -4,6 +4,14 @@
 
 No external microcontroller, no LIRC jitter, no external dependencies beyond `libc` and `libm`.
 
+## Features
+
+- **Native 1.25 MHz IR TX (`GPIO12 / PWM0 + DMA`)**: jitter-free PP4 ESL frames without LIRC.
+- **Native 320x170 LCD + Keyboard UI (`tagtinker ui`)**: direct `/dev/fb_lcd` framebuffer + `tca8418c` evdev keyboard interface with live BMP preview.
+- **Cardputer Zero Launcher integration**: 100x100 RGBA icon (`assets/tagtinker.png`) and `.desktop` entry (`assets/tagtinker.desktop`) for `M5CardputerZero-APPLaunch`.
+- **Full CLI & Multi-target**: `info`, `ping`, `wakeup`, `debug`, `led`, `page`, `image` (single or comma-separated barcodes), plus `--dry-run`.
+- **EE 0.3 protocol parity**: 17-char barcode decoding (letters allowed at positions 0, 1, 16), CRC16, RLE/raw compression, and per-tag timing rules (including Color M 2.2" `1503`/`1605` and HD200 `1358`).
+
 ## Architecture (Native BCM2837 IR TX)
 
 Pricer ESL tags use a **~1.25 MHz IR carrier** with microsecond-level PP4 symbol timing (~40 us bursts and 60 / 121 / 181 / 242 us gaps). Standard Linux LIRC (`gpio-ir-tx` / `pwm-ir-tx`) is designed for 36-40 kHz consumer remotes and cannot reliably hold 1.25 MHz or avoid kernel scheduling jitter.
@@ -13,23 +21,52 @@ On the Cardputer Zero, the built-in IR TX LED is wired to **GPIO12**, which maps
 - `PWM0` runs in **32-bit Serializer mode**, where `0b10` produces an exact **1.25 MHz** square wave and `0b00` keeps the LED off.
 - **DMA (DREQ 5)** streams the encoded PP4 bitstream from uncached VideoCore mailbox memory (`/dev/vcio`) into `PWM_FIF1`, giving zero-jitter hardware timing without disabling Linux interrupts.
 
-## Build & Install (on Cardputer Zero)
+## Install
+
+### Option 1 - Prebuilt `.deb` package (GitHub Releases / CI)
+
+Download `tagtinker_<version>_arm64.deb` from [Releases](https://github.com/matcha-0x2A/tagtinker-cardputer-zero/releases) and install on the Cardputer Zero:
+
+```bash
+sudo dpkg -i tagtinker_*_arm64.deb
+```
+
+This installs `/usr/bin/tagtinker`, the launcher entry `/usr/share/APPLaunch/applications/tagtinker.desktop`, and the icon `/usr/share/APPLaunch/share/images/tagtinker.png`.
+
+### Option 2 - Build from source (on Cardputer Zero)
 
 ```bash
 make
-sudo make install
-# Optional: install camera barcode scanning (zbarimg) and launcher icon
-sudo make install-deps install-applaunch
+sudo make install-applaunch
 ```
 
-## Usage
+To build a `.deb` package locally:
+
+```bash
+./scripts/build-deb.sh 0.3.0
+```
+
+## 320x170 LCD UI (`tagtinker ui`)
+
+Launch from the **TagTinker** icon in the Cardputer Zero launcher, or from a shell:
+
+```bash
+sudo tagtinker ui
+```
+
+Controls on the Cardputer Zero keyboard:
+- **Up / Down**: `f` / `x` (also `Up` / `Down`, `w` / `s`, `k` / `j`, `;` / `.`)
+- **Left / Right** (LED color, page number): `z` / `c` (also `Left` / `Right`, `a` / `d`, `h` / `l`, `,` / `/`)
+- **Select / Transmit**: `Enter` or `Space`
+- **Back / Quit**: `~` (`` ` ``), `Esc`, or `q`
+
+The BMP selector scans `.` and `../etiquette` for `.bmp` files and renders a live preview on the 320x170 screen before transmitting.
+
+## CLI Usage
 
 Direct `/dev/mem` + `/dev/vcio` access requires root (`sudo`) or `CAP_SYS_RAWIO`:
 
 ```bash
-# Launch the native 320x170 LCD + keyboard GUI
-sudo tagtinker ui
-
 # Decode a 17-char ESL barcode (letters allowed at positions 0, 1, 16)
 tagtinker info N401234567891317H
 
@@ -59,6 +96,10 @@ tagtinker --dry-run image N401234567891317H image.bmp
 - `--dry-run` : simulate IR transmission and print frame/DMA word summary.
 - `--dma-chan <0..14>` : select BCM2837 DMA channel (default: `5`).
 - `--page <0..7>`, `--x <px>`, `--y <px>`, `--fast`, `--raw`, `--rle` for `image`.
+
+## Store Publishing
+
+See [STORE_PUBLISH.md](STORE_PUBLISH.md) for the CardputerZero AppStore submission checklist.
 
 ## Credits & License
 
