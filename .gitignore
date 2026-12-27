@@ -1,0 +1,5 @@
+build/
+tagtinker
+*.o
+*.d
+.DS_Store
