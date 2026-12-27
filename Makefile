@@ -11,7 +11,10 @@ SRCS = \
 OBJS = $(patsubst src/%.c,build/%.o,$(SRCS))
 TARGET = tagtinker
 
-.PHONY: all clean test
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
+
+.PHONY: all clean install uninstall test
 
 all: $(TARGET)
 
@@ -21,6 +24,13 @@ $(TARGET): $(OBJS)
 build/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Isrc -c $< -o $@
+
+install: $(TARGET)
+	install -d $(DESTDIR)$(BINDIR)
+	install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
+
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/$(TARGET)
 
 clean:
 	rm -rf build $(TARGET)

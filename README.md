@@ -1,20 +1,23 @@
 # TagTinker for M5Stack Cardputer Zero
 
-100 % native Linux C11 port of [TagTinker](https://github.com/i12bp8/TagTinker) / TagTinker-Enhanced for the **M5Stack Cardputer Zero** (Raspberry Pi Compute Module 0 / BCM2837).
+100 % native Linux C11 port of [TagTinker](https://github.com/i12bp8/TagTinker) / [TagTinker-Enhanced](https://github.com/GlitchDaBest/TagTinker-Enhanced) for the **M5Stack Cardputer Zero** (Raspberry Pi Compute Module 0 / BCM2837).
 
-## How the native IR driver works
+No external microcontroller, no LIRC jitter, no external dependencies beyond `libc` and `libm`.
 
-Pricer ESL tags use a **~1.25 MHz IR carrier** with microsecond-level PP4 symbol timing (~40 us bursts and 60/121/181/242 us gaps). Standard Linux LIRC (`gpio-ir-tx` / `pwm-ir-tx`) cannot reliably generate 1.25 MHz or avoid kernel scheduling jitter.
+## Architecture (Native BCM2837 IR TX)
 
-On the Cardputer Zero, the built-in IR TX LED is wired to **GPIO12**, which is **PWM0 (`ALT0`)** on the BCM2837 SoC:
-- `CM_PWM` is clocked from `PLLD` (500 MHz / 200 = **2.5 MHz** bit clock, 400 ns/bit).
-- `PWM0` runs in **32-bit Serializer mode**, where `0b10` produces an exact **1.25 MHz** carrier and `0b00` turns the LED off.
-- **DMA (DREQ 5)** feeds the `PWM_FIF1` FIFO from uncached VideoCore mailbox memory (`/dev/vcio`), giving zero-jitter hardware timing without disabling Linux interrupts.
+Pricer ESL tags use a **~1.25 MHz IR carrier** with microsecond-level PP4 symbol timing (~40 us bursts and 60 / 121 / 181 / 242 us gaps). Standard Linux LIRC (`gpio-ir-tx` / `pwm-ir-tx`) is designed for 36-40 kHz consumer remotes and cannot reliably hold 1.25 MHz or avoid kernel scheduling jitter.
 
-## Build (on Cardputer Zero)
+On the Cardputer Zero, the built-in IR TX LED is wired to **GPIO12**, which maps to **`PWM0` (`ALT0`)** on the BCM2837 SoC:
+- `CM_PWM` is clocked from `PLLD` (500 MHz / 200 = **2.500 MHz** bit clock, 400 ns/bit).
+- `PWM0` runs in **32-bit Serializer mode**, where `0b10` produces an exact **1.25 MHz** square wave and `0b00` keeps the LED off.
+- **DMA (DREQ 5)** streams the encoded PP4 bitstream from uncached VideoCore mailbox memory (`/dev/vcio`) into `PWM_FIF1`, giving zero-jitter hardware timing without disabling Linux interrupts.
+
+## Build & Install (on Cardputer Zero)
 
 ```bash
 make
+sudo make install
 ```
 
 ## Usage
@@ -22,34 +25,41 @@ make
 Direct `/dev/mem` + `/dev/vcio` access requires root (`sudo`) or `CAP_SYS_RAWIO`:
 
 ```bash
-# Decode a 17-digit ESL barcode
-./tagtinker info 22013391234567890
+# Decode a 17-char ESL barcode (letters allowed at positions 0, 1, 16)
+tagtinker info N401234567891317H
 
 # Broadcast debug screen
-sudo ./tagtinker debug
+sudo tagtinker debug
 
-# Blink LED (broadcast or targeted)
-sudo ./tagtinker led broadcast green 5
-sudo ./tagtinker led 22013391234567890 red 10
+# Blink LED (red, green, blue, yellow, cyan, magenta, white)
+sudo tagtinker led broadcast green 5
+sudo tagtinker led N401234567891317H red 10
 
-# Switch page
-sudo ./tagtinker page broadcast 0 10
+# Switch page (0..7)
+sudo tagtinker page broadcast 0 10
+sudo tagtinker page N401234567891317H 1 --forever
 
-# Send a prepared BMP image to one or multiple tags
-sudo ./tagtinker image 22013391234567890 ../etiquette/152x152_review-chill.bmp --page 0
-sudo ./tagtinker image 22013171234567890,22013391234567890 ../etiquette/152x152_review-chill.bmp
+# Enhanced wakeup burst (default: 400 repeats)
+sudo tagtinker wakeup N401605123451605H 400
 
-# Enhanced wakeup burst (default 400 repeats)
-sudo ./tagtinker wakeup 22016051234567890 400
+# Send a prepared BMP image (1/4/8/24/32-bit) to one or multiple tags
+sudo tagtinker image N401234567891317H image.bmp --page 0
+sudo tagtinker image N401234567891317H,N401234567891339H image.bmp --page 0
 
 # Dry-run without touching hardware (works on any Linux host)
-./tagtinker --dry-run image 22013391234567890 ../etiquette/152x152_review-chill.bmp
+tagtinker --dry-run image N401234567891317H image.bmp
 ```
 
-### Notes for Cardputer Zero
-- If `lirc` / `pwm-ir-tx` kernel modules are loaded and claim GPIO12, unload or disable the IR TX overlay before running, or let `bcm2837_ir.c` switch `GPIO12` to `ALT0` (it restores `GPFSEL1` on exit).
-- If DMA channel 5 is in use by your kernel/display, pass `--dma-chan <N>` (e.g., `--dma-chan 14`).
+### Options
+- `--dry-run` : simulate IR transmission and print frame/DMA word summary.
+- `--dma-chan <0..14>` : select BCM2837 DMA channel (default: `5`).
+- `--page <0..7>`, `--x <px>`, `--y <px>`, `--fast`, `--raw`, `--rle` for `image`.
 
-## License
+## Credits & License
 
-GPL-3.0-only (matching upstream TagTinker).
+- **furrtek** - Pricer ESL protocol reverse engineering and [PrecIR](https://github.com/furrtek/PrecIR)
+- **i12bp8** - Original [TagTinker](https://github.com/i12bp8/TagTinker)
+- **GlitchDaBest** - [TagTinker-Enhanced](https://github.com/GlitchDaBest/TagTinker-Enhanced) (EE 0.2 / 0.3 profiles & multi-target logic)
+- **7h30th3r0n3** - NFC tag decoding contributions
+
+Licensed under **GPL-3.0-only**. Intended for educational research and hardware you own.
