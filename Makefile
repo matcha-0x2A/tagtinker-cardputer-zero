@@ -15,7 +15,7 @@ TARGET = tagtinker
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: all clean install uninstall test
+.PHONY: all clean install install-applaunch uninstall test
 
 all: $(TARGET)
 
@@ -29,6 +29,11 @@ build/%.o: src/%.c
 install: $(TARGET)
 	install -d $(DESTDIR)$(BINDIR)
 	install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
+
+install-applaunch: install
+	install -d $(DESTDIR)/usr/share/APPLaunch/applications $(DESTDIR)/usr/share/APPLaunch/share/images
+	install -m 644 assets/tagtinker.desktop $(DESTDIR)/usr/share/APPLaunch/applications/tagtinker.desktop
+	install -m 644 assets/tagtinker.png $(DESTDIR)/usr/share/APPLaunch/share/images/tagtinker.png
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(TARGET)
