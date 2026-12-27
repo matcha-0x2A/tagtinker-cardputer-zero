@@ -18,6 +18,8 @@ On the Cardputer Zero, the built-in IR TX LED is wired to **GPIO12**, which maps
 ```bash
 make
 sudo make install
+# Optional: install camera barcode scanning (zbarimg) and launcher icon
+sudo make install-deps install-applaunch
 ```
 
 ## Usage

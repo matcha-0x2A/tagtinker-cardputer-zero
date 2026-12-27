@@ -15,7 +15,7 @@ TARGET = tagtinker
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: all clean install install-applaunch uninstall test
+.PHONY: all clean install install-applaunch install-deps uninstall test
 
 all: $(TARGET)
 
@@ -34,6 +34,9 @@ install-applaunch: install
 	install -d $(DESTDIR)/usr/share/APPLaunch/applications $(DESTDIR)/usr/share/APPLaunch/share/images
 	install -m 644 assets/tagtinker.desktop $(DESTDIR)/usr/share/APPLaunch/applications/tagtinker.desktop
 	install -m 644 assets/tagtinker.png $(DESTDIR)/usr/share/APPLaunch/share/images/tagtinker.png
+
+install-deps:
+	apt-get update && apt-get install -y zbar-tools
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(TARGET)
