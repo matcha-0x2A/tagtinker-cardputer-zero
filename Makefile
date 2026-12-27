@@ -12,7 +12,7 @@ SRCS = \
 OBJS = $(patsubst src/%.c,build/%.o,$(SRCS))
 TARGET = tagtinker
 
-PREFIX ?= /usr/local
+PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 
 .PHONY: all clean install install-applaunch install-deps uninstall test
