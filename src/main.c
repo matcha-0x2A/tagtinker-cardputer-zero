@@ -32,11 +32,12 @@ static void print_usage(const char* prog) {
         "Commands:\n"
         "  info <barcode>                              Decode 17-digit ESL barcode\n"
         "  ping <barcode>                              Wake/ping a target tag\n"
+        "  wakeup <barcode> [repeats]                  Enhanced wakeup burst (default: 400)\n"
         "  debug                                       Broadcast debug screen\n"
         "  led <barcode|broadcast> [color] [sec] [--forever]\n"
         "      colors: red, green, blue, yellow, cyan, magenta, white\n"
         "  page <barcode|broadcast> <0..7> [sec] [--forever]\n"
-        "  image <barcode> <file.bmp> [--page N] [--x X] [--y Y] [--fast] [--raw|--rle]\n",
+        "  image <barcode[,barcode2,...]> <file.bmp> [--page N] [--x X] [--y Y] [--fast] [--raw|--rle]\n",
         prog);
 }
 
@@ -92,6 +93,26 @@ static int cmd_ping(const char* barcode) {
     uint8_t frame[TAGTINKER_MAX_FRAME_SIZE];
     size_t len = tagtinker_make_ping_frame(frame, plid);
     return tagtinker_ir_transmit(frame, len, 120, 1) ? 0 : 1;
+}
+
+static int cmd_wakeup(int argc, char** argv) {
+    if(argc < 2) {
+        fprintf(stderr, "Usage: wakeup <barcode> [repeats]\n");
+        return 1;
+    }
+    uint8_t plid[4];
+    if(!tagtinker_barcode_to_plid(argv[1], plid)) {
+        fprintf(stderr, "Invalid barcode: %s\n", argv[1]);
+        return 1;
+    }
+    uint16_t repeats = 400U;
+    if(argc >= 3 && isdigit((unsigned char)argv[2][0])) {
+        int r = atoi(argv[2]);
+        if(r > 0 && r <= 32767) repeats = (uint16_t)r;
+    }
+    uint8_t frame[TAGTINKER_MAX_FRAME_SIZE];
+    size_t len = tagtinker_make_ping_frame(frame, plid);
+    return tagtinker_ir_transmit(frame, len, repeats, 1) ? 0 : 1;
 }
 
 static int cmd_debug(void) {
@@ -184,13 +205,31 @@ static int cmd_page(int argc, char** argv) {
     return tagtinker_ir_transmit(frame, len, 100, 1) ? 0 : 1;
 }
 
-static int cmd_image(int argc, char** argv) {
-    if(argc < 3) {
-        fprintf(stderr, "Usage: image <barcode> <file.bmp> [--page N] [--x X] [--y Y] [--fast] [--raw|--rle]\n");
-        return 1;
-    }
-    const char* barcode = argv[1];
-    const char* bmp_path = argv[2];
+static bool is_wide_mono_panel(const TagTinkerTagProfile* p) {
+    if(!p || !p->known) return false;
+    return (p->width >= 600U) || (p->type_code == TAGTINKER_TYPE_COLOR_73) ||
+           (p->type_code == 1319U) || (p->type_code == 1340U) || (p->type_code == 1346U);
+}
+
+static bool is_color_m_22(const TagTinkerTagProfile* p) {
+    if(!p || !p->known) return false;
+    return (p->type_code == 1503U) || (p->type_code == TAGTINKER_TYPE_COLOR_M_22);
+}
+
+static bool is_picky_ir_tag(const TagTinkerTagProfile* p) {
+    if(!p || !p->known) return false;
+    return is_color_m_22(p) || (p->type_code == 1695U) ||
+           (p->type_code == TAGTINKER_TYPE_COLOR_73);
+}
+
+static int send_image_to_target(
+    const char* barcode,
+    const TagTinkerBmp* bmp,
+    uint8_t page,
+    uint16_t pos_x,
+    uint16_t pos_y,
+    bool fast_req,
+    TagTinkerCompressionMode comp_req) {
     uint8_t plid[4];
     TagTinkerTagProfile prof = {0};
     if(!tagtinker_barcode_to_plid(barcode, plid)) {
@@ -198,6 +237,82 @@ static int cmd_image(int argc, char** argv) {
         return 1;
     }
     tagtinker_barcode_to_profile(barcode, &prof);
+
+    bool color_m = is_color_m_22(&prof);
+    bool picky = is_picky_ir_tag(&prof);
+    bool wide_mono = is_wide_mono_panel(&prof);
+    bool fast = fast_req && !picky;
+
+    TagTinkerCompressionMode comp_mode = comp_req;
+    if(comp_mode == TagTinkerCompressionAuto && (color_m || prof.type_code == 1695U)) {
+        comp_mode = TagTinkerCompressionRaw;
+    }
+
+    bool two_plane = false;
+    if(!wide_mono) {
+        if(color_m || bmp->has_accent || (prof.known && prof.color != TagTinkerTagColorMono)) {
+            two_plane = true;
+        }
+    }
+
+    TagTinkerImagePayload payload;
+    bool ok;
+    if(two_plane && bmp->has_accent) {
+        ok = tagtinker_encode_planes_payload(
+            bmp->mono, bmp->accent, (size_t)bmp->width * bmp->height, comp_mode, &payload);
+    } else {
+        ok = tagtinker_encode_image_payload(
+            bmp->mono, bmp->width, bmp->height, two_plane, comp_mode, &payload);
+    }
+    if(!ok) {
+        fprintf(stderr, "Failed to encode image payload for %s\n", barcode);
+        return 1;
+    }
+
+    size_t num_frames = payload.byte_count / TAGTINKER_IMAGE_DATA_BYTES_PER_FRAME;
+    printf("Target %s (%s): %ux%u -> %zu bytes (comp=%u, planes=%d, %zu frames)\n",
+           barcode,
+           prof.known ? prof.model_name : "unknown",
+           bmp->width, bmp->height, payload.byte_count, payload.comp_type,
+           two_plane ? 2 : 1, num_frames);
+
+    uint8_t frame[TAGTINKER_MAX_FRAME_SIZE];
+    uint16_t wake_rep = color_m ? 400U : (fast ? 60U : 250U);
+    uint16_t data_rep = fast ? 1U : 3U;
+    uint8_t delay = fast ? 1U : 2U;
+
+    size_t len = tagtinker_make_ping_frame(frame, plid);
+    ok = tagtinker_ir_transmit(frame, len, wake_rep, delay);
+
+    if(ok) {
+        len = tagtinker_make_image_param_frame(
+            frame, plid, (uint16_t)payload.byte_count, payload.comp_type,
+            page, bmp->width, bmp->height, pos_x, pos_y);
+        ok = tagtinker_ir_transmit(frame, len, 10U, delay);
+    }
+
+    for(size_t i = 0; ok && i < num_frames; i++) {
+        const uint8_t* chunk = payload.data + (i * TAGTINKER_IMAGE_DATA_BYTES_PER_FRAME);
+        len = tagtinker_make_image_data_frame(frame, plid, (uint16_t)i, chunk);
+        ok = tagtinker_ir_transmit(frame, len, data_rep, delay);
+    }
+
+    if(ok) {
+        len = tagtinker_make_refresh_frame(frame, plid);
+        ok = tagtinker_ir_transmit(frame, len, 10U, delay);
+    }
+
+    tagtinker_free_image_payload(&payload);
+    return ok ? 0 : 1;
+}
+
+static int cmd_image(int argc, char** argv) {
+    if(argc < 3) {
+        fprintf(stderr, "Usage: image <barcode[,barcode2,...]> <file.bmp> [--page N] [--x X] [--y Y] [--fast] [--raw|--rle]\n");
+        return 1;
+    }
+    const char* barcodes_arg = argv[1];
+    const char* bmp_path = argv[2];
 
     uint8_t page = 0;
     uint16_t pos_x = 0, pos_y = 0;
@@ -216,56 +331,19 @@ static int cmd_image(int argc, char** argv) {
     TagTinkerBmp bmp;
     if(!tagtinker_bmp_load(bmp_path, &bmp)) return 1;
 
-    uint16_t bmp_w = bmp.width;
-    uint16_t bmp_h = bmp.height;
-    bool two_plane = (prof.known && prof.color != TagTinkerTagColorMono);
-    TagTinkerImagePayload payload;
-    bool ok;
-    if(bmp.has_accent) {
-        ok = tagtinker_encode_planes_payload(
-            bmp.mono, bmp.accent, (size_t)bmp_w * bmp_h, comp_mode, &payload);
-    } else {
-        ok = tagtinker_encode_image_payload(
-            bmp.mono, bmp_w, bmp_h, two_plane, comp_mode, &payload);
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%s", barcodes_arg);
+    int rc = 0;
+    char* saveptr = NULL;
+    for(char* tok = strtok_r(buf, ",", &saveptr); tok != NULL; tok = strtok_r(NULL, ",", &saveptr)) {
+        if(send_image_to_target(tok, &bmp, page, pos_x, pos_y, fast, comp_mode) != 0) {
+            rc = 1;
+            break;
+        }
     }
+
     tagtinker_bmp_free(&bmp);
-    if(!ok) {
-        fprintf(stderr, "Failed to encode image payload\n");
-        return 1;
-    }
-
-    size_t num_frames = payload.byte_count / TAGTINKER_IMAGE_DATA_BYTES_PER_FRAME;
-    printf("Image %ux%u -> %zu bytes (comp=%u, %zu data frames)\n",
-           bmp_w, bmp_h, payload.byte_count, payload.comp_type, num_frames);
-
-    uint8_t frame[TAGTINKER_MAX_FRAME_SIZE];
-    uint16_t wake_rep = fast ? 60U : 250U;
-    uint16_t data_rep = fast ? 1U : 3U;
-    uint8_t delay = fast ? 1U : 2U;
-
-    size_t len = tagtinker_make_ping_frame(frame, plid);
-    ok = tagtinker_ir_transmit(frame, len, wake_rep, delay);
-
-    if(ok) {
-        len = tagtinker_make_image_param_frame(
-            frame, plid, (uint16_t)payload.byte_count, payload.comp_type,
-            page, bmp_w, bmp_h, pos_x, pos_y);
-        ok = tagtinker_ir_transmit(frame, len, 10U, delay);
-    }
-
-    for(size_t i = 0; ok && i < num_frames; i++) {
-        const uint8_t* chunk = payload.data + (i * TAGTINKER_IMAGE_DATA_BYTES_PER_FRAME);
-        len = tagtinker_make_image_data_frame(frame, plid, (uint16_t)i, chunk);
-        ok = tagtinker_ir_transmit(frame, len, data_rep, delay);
-    }
-
-    if(ok) {
-        len = tagtinker_make_refresh_frame(frame, plid);
-        ok = tagtinker_ir_transmit(frame, len, 10U, delay);
-    }
-
-    tagtinker_free_image_payload(&payload);
-    return ok ? 0 : 1;
+    return rc;
 }
 
 int main(int argc, char** argv) {
@@ -317,6 +395,8 @@ int main(int argc, char** argv) {
     int rc = 1;
     if(strcmp(cmd, "ping") == 0) {
         if(arg_idx + 1 < argc) rc = cmd_ping(argv[arg_idx + 1]);
+    } else if(strcmp(cmd, "wakeup") == 0) {
+        rc = cmd_wakeup(argc - arg_idx, argv + arg_idx);
     } else if(strcmp(cmd, "debug") == 0) {
         rc = cmd_debug();
     } else if(strcmp(cmd, "led") == 0) {

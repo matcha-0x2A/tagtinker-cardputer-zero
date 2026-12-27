@@ -35,8 +35,12 @@ sudo ./tagtinker led 22013391234567890 red 10
 # Switch page
 sudo ./tagtinker page broadcast 0 10
 
-# Send a prepared BMP image to a tag
+# Send a prepared BMP image to one or multiple tags
 sudo ./tagtinker image 22013391234567890 ../etiquette/152x152_review-chill.bmp --page 0
+sudo ./tagtinker image 22013171234567890,22013391234567890 ../etiquette/152x152_review-chill.bmp
+
+# Enhanced wakeup burst (default 400 repeats)
+sudo ./tagtinker wakeup 22016051234567890 400
 
 # Dry-run without touching hardware (works on any Linux host)
 ./tagtinker --dry-run image 22013391234567890 ../etiquette/152x152_review-chill.bmp
