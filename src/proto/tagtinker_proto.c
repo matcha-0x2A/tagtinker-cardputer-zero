@@ -120,7 +120,7 @@ static void append_word(uint8_t* buf, size_t* p, uint16_t value) {
 
 bool tagtinker_is_barcode_valid(const char* barcode) {
     if(!barcode || strlen(barcode) != 17) return false;
-    for(size_t i = 0; i < 17; i++) {
+    for(size_t i = 2; i < 16; i++) {
         if(!isdigit((unsigned char)barcode[i])) return false;
     }
     return true;

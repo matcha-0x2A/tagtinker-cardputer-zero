@@ -30,7 +30,7 @@ static void print_usage(const char* prog) {
         "  --dma-chan <0..14>  BCM2837 DMA channel (default: 5)\n"
         "  -v, --verbose       Verbose output\n\n"
         "Commands:\n"
-        "  info <barcode>                              Decode 17-digit ESL barcode\n"
+        "  info <barcode>                              Decode 17-char ESL barcode (e.g. N...1317H)\n"
         "  ping <barcode>                              Wake/ping a target tag\n"
         "  wakeup <barcode> [repeats]                  Enhanced wakeup burst (default: 400)\n"
         "  debug                                       Broadcast debug screen\n"
