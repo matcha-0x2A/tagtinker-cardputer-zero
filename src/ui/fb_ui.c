@@ -332,42 +332,6 @@ static void ui_enter_barcode(char barcode[18]) {
     }
 }
 
-static void ui_scan_camera(char barcode[18], char status[64]) {
-    draw_header("TagTinker - Camera Scan", "Capturing via rpicam-still...");
-    draw_str(16, 60, "Point camera at ESL barcode...", COL_TEXT, 1);
-    fb_flush();
-
-    if(access("/usr/bin/zbarimg", X_OK) != 0 && access("/bin/zbarimg", X_OK) != 0) {
-        snprintf(status, 64, "Install zbar-tools: sudo apt install zbar-tools");
-        return;
-    }
-
-    int rc = system("rpicam-still -t 400 -n --width 1280 --height 720 -o /tmp/tt_cam.jpg >/dev/null 2>&1");
-    if(rc != 0) {
-        snprintf(status, 64, "Camera capture failed (rpicam-still)");
-        return;
-    }
-
-    FILE* p = popen("zbarimg --raw -q /tmp/tt_cam.jpg 2>/dev/null", "r");
-    if(!p) {
-        snprintf(status, 64, "zbarimg exec failed");
-        return;
-    }
-    char line[64] = {0};
-    if(fgets(line, sizeof(line), p)) {
-        size_t l = strlen(line);
-        while(l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = '\0';
-        if(tagtinker_is_barcode_valid(line)) {
-            memcpy(barcode, line, 18);
-            snprintf(status, 64, "Scanned: %s", barcode);
-            pclose(p);
-            return;
-        }
-    }
-    pclose(p);
-    snprintf(status, 64, "No 17-char barcode detected");
-}
-
 static void ui_send_bmp(const char* barcode, char status[64]) {
     if(!tagtinker_is_barcode_valid(barcode)) {
         snprintf(status, 64, "Set a valid 17-char barcode first");
@@ -481,18 +445,17 @@ int tagtinker_ui_run(void) {
     uint8_t color_idx = 1; /* Green */
     uint8_t page = 0;
     int sel = 0;
-    const int item_count = 8;
+    const int item_count = 7;
 
     while(1) {
-        char items[8][48];
+        char items[7][48];
         snprintf(items[0], 48, "Broadcast: Debug Screen");
         snprintf(items[1], 48, "Broadcast: LED (%s)", tagtinker_led_color_name(color_idx));
         snprintf(items[2], 48, "Broadcast: Page (%u)", page);
         snprintf(items[3], 48, "Target: %s", barcode[0] ? barcode : "<enter barcode>");
-        snprintf(items[4], 48, "Target: Scan Camera");
-        snprintf(items[5], 48, "Target: Send BMP Image");
-        snprintf(items[6], 48, "Target: Ping / Wakeup (400)");
-        snprintf(items[7], 48, "Quit");
+        snprintf(items[4], 48, "Target: Send BMP Image");
+        snprintf(items[5], 48, "Target: Ping / Wakeup (400)");
+        snprintf(items[6], 48, "Quit");
 
         draw_header("TagTinker Cardputer Zero", status);
         for(int i = 0; i < item_count; i++) {
@@ -526,10 +489,8 @@ int tagtinker_ui_run(void) {
             } else if(sel == 3) {
                 ui_enter_barcode(barcode);
             } else if(sel == 4) {
-                ui_scan_camera(barcode, status);
-            } else if(sel == 5) {
                 ui_send_bmp(barcode, status);
-            } else if(sel == 6) {
+            } else if(sel == 5) {
                 uint8_t plid[4];
                 if(tagtinker_barcode_to_plid(barcode, plid)) {
                     size_t len = tagtinker_make_ping_frame(frame, plid);
@@ -537,7 +498,7 @@ int tagtinker_ui_run(void) {
                 } else {
                     snprintf(status, 64, "Set valid barcode first");
                 }
-            } else if(sel == 7) {
+            } else if(sel == 6) {
                 break;
             }
         }
