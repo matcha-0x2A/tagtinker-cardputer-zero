@@ -97,10 +97,6 @@ tagtinker --dry-run image N401234567891317H image.bmp
 - `--dma-chan <0..14>` : select BCM2837 DMA channel (default: `5`).
 - `--page <0..7>`, `--x <px>`, `--y <px>`, `--fast`, `--raw`, `--rle` for `image`.
 
-## Store Publishing
-
-See [STORE_PUBLISH.md](STORE_PUBLISH.md) for the CardputerZero AppStore submission checklist.
-
 ## Credits & License
 
 - **furrtek** - Pricer ESL protocol reverse engineering and [PrecIR](https://github.com/furrtek/PrecIR)
