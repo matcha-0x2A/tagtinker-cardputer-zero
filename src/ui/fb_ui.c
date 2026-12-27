@@ -276,6 +276,25 @@ static void draw_header(const char* title, const char* status) {
     }
 }
 
+static bool is_key_up(uint16_t k) {
+    return k == KEY_UP || k == KEY_W || k == KEY_SEMICOLON || k == KEY_K;
+}
+static bool is_key_down(uint16_t k) {
+    return k == KEY_DOWN || k == KEY_S || k == KEY_DOT || k == KEY_J;
+}
+static bool is_key_left(uint16_t k) {
+    return k == KEY_LEFT || k == KEY_A || k == KEY_COMMA || k == KEY_H;
+}
+static bool is_key_right(uint16_t k) {
+    return k == KEY_RIGHT || k == KEY_D || k == KEY_SLASH || k == KEY_L;
+}
+static bool is_key_ok(uint16_t k) {
+    return k == KEY_ENTER || k == KEY_KPENTER || k == KEY_SPACE;
+}
+static bool is_key_back(uint16_t k) {
+    return k == KEY_ESC || k == KEY_GRAVE;
+}
+
 static void ui_enter_barcode(char barcode[18]) {
     size_t len = strlen(barcode);
     bool shift = false;
@@ -299,8 +318,8 @@ static void ui_enter_barcode(char barcode[18]) {
         fb_flush();
 
         uint16_t k = wait_key(&shift);
-        if(k == KEY_ESC) return;
-        if(k == KEY_ENTER && len == 17) return;
+        if(is_key_back(k)) return;
+        if((k == KEY_ENTER || k == KEY_KPENTER) && len == 17) return;
         if(k == KEY_BACKSPACE && len > 0) {
             barcode[--len] = '\0';
         } else if(len < 17) {
@@ -396,12 +415,12 @@ static void ui_send_bmp(const char* barcode, char status[64]) {
         fb_flush();
 
         uint16_t k = wait_key(NULL);
-        if(k == KEY_ESC) return;
-        if(k == KEY_UP || k == KEY_W) sel = (sel + list.count - 1) % list.count;
-        else if(k == KEY_DOWN || k == KEY_S) sel = (sel + 1) % list.count;
-        else if(k == KEY_LEFT || k == KEY_A) page = (uint8_t)((page + 7U) & 7U);
-        else if(k == KEY_RIGHT || k == KEY_D) page = (uint8_t)((page + 1U) & 7U);
-        else if(k == KEY_ENTER) {
+        if(is_key_back(k)) return;
+        if(is_key_up(k)) sel = (sel + list.count - 1) % list.count;
+        else if(is_key_down(k)) sel = (sel + 1) % list.count;
+        else if(is_key_left(k)) page = (uint8_t)((page + 7U) & 7U);
+        else if(is_key_right(k)) page = (uint8_t)((page + 1U) & 7U);
+        else if(is_key_ok(k)) {
             draw_header("TagTinker - Transmitting...", list.names[sel]);
             draw_str(16, 60, "Sending IR frames (PP4 1.25MHz)...", COL_ACCENT, 1);
             fb_flush();
@@ -484,16 +503,16 @@ int tagtinker_ui_run(void) {
         fb_flush();
 
         uint16_t k = wait_key(NULL);
-        if(k == KEY_ESC || k == KEY_Q) break;
-        if(k == KEY_UP || k == KEY_W) sel = (sel + item_count - 1) % item_count;
-        else if(k == KEY_DOWN || k == KEY_S) sel = (sel + 1) % item_count;
-        else if(k == KEY_LEFT || k == KEY_A) {
+        if(is_key_back(k) || k == KEY_Q) break;
+        if(is_key_up(k)) sel = (sel + item_count - 1) % item_count;
+        else if(is_key_down(k)) sel = (sel + 1) % item_count;
+        else if(is_key_left(k)) {
             if(sel == 1) color_idx = (uint8_t)((color_idx + TAGTINKER_LED_COLOR_COUNT - 1U) % TAGTINKER_LED_COLOR_COUNT);
             if(sel == 2) page = (uint8_t)((page + 7U) & 7U);
-        } else if(k == KEY_RIGHT || k == KEY_D) {
+        } else if(is_key_right(k)) {
             if(sel == 1) color_idx = (uint8_t)((color_idx + 1U) % TAGTINKER_LED_COLOR_COUNT);
             if(sel == 2) page = (uint8_t)((page + 1U) & 7U);
-        } else if(k == KEY_ENTER) {
+        } else if(is_key_ok(k)) {
             uint8_t frame[TAGTINKER_MAX_FRAME_SIZE];
             if(sel == 0) {
                 size_t len = tagtinker_build_broadcast_debug_frame(frame);
