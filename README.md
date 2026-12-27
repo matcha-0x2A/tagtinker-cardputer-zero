@@ -25,6 +25,9 @@ sudo make install
 Direct `/dev/mem` + `/dev/vcio` access requires root (`sudo`) or `CAP_SYS_RAWIO`:
 
 ```bash
+# Launch the native 320x170 LCD + keyboard GUI
+sudo tagtinker ui
+
 # Decode a 17-char ESL barcode (letters allowed at positions 0, 1, 16)
 tagtinker info N401234567891317H
 

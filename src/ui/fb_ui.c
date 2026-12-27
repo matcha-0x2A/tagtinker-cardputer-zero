@@ -1,0 +1,529 @@
+/*
+ * Native 320x170 Linux framebuffer + evdev keyboard UI for Cardputer Zero.
+ *
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
+#include "fb_ui.h"
+
+#include "bmp/bmp_loader.h"
+#include "ir/tagtinker_ir.h"
+#include "proto/tagtinker_proto.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <linux/input.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define UI_W 320
+#define UI_H 170
+
+#define RGB565(r, g, b) ((uint16_t)((((r) & 0xF8U) << 8) | (((g) & 0xFCU) << 3) | ((b) >> 3)))
+
+#define COL_BG      RGB565(12, 16, 24)
+#define COL_PANEL   RGB565(22, 30, 44)
+#define COL_HDR     RGB565(18, 86, 62)
+#define COL_ACCENT  RGB565(46, 204, 113)
+#define COL_TEXT    RGB565(236, 240, 245)
+#define COL_MUTED   RGB565(140, 155, 175)
+#define COL_WARN    RGB565(241, 196, 15)
+#define COL_ERR     RGB565(231, 76, 60)
+
+/* 5x7 font for ASCII 32..126 (5 columns per char, LSB = top row) */
+static const uint8_t font5x7[95][5] = {
+    {0x00,0x00,0x00,0x00,0x00}, {0x00,0x00,0x5F,0x00,0x00}, {0x00,0x07,0x00,0x07,0x00},
+    {0x14,0x7F,0x14,0x7F,0x14}, {0x24,0x2A,0x7F,0x2A,0x12}, {0x23,0x13,0x08,0x64,0x62},
+    {0x36,0x49,0x55,0x22,0x50}, {0x00,0x05,0x03,0x00,0x00}, {0x00,0x1C,0x22,0x41,0x00},
+    {0x00,0x41,0x22,0x1C,0x00}, {0x14,0x08,0x3E,0x08,0x14}, {0x08,0x08,0x3E,0x08,0x08},
+    {0x00,0x50,0x30,0x00,0x00}, {0x08,0x08,0x08,0x08,0x08}, {0x00,0x60,0x60,0x00,0x00},
+    {0x20,0x10,0x08,0x04,0x02}, {0x3E,0x51,0x49,0x45,0x3E}, {0x00,0x42,0x7F,0x40,0x00},
+    {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31}, {0x18,0x14,0x12,0x7F,0x10},
+    {0x27,0x45,0x45,0x45,0x39}, {0x3C,0x4A,0x49,0x49,0x30}, {0x01,0x71,0x09,0x05,0x03},
+    {0x36,0x49,0x49,0x49,0x36}, {0x06,0x49,0x49,0x29,0x1E}, {0x00,0x36,0x36,0x00,0x00},
+    {0x00,0x56,0x36,0x00,0x00}, {0x08,0x14,0x22,0x41,0x00}, {0x14,0x14,0x14,0x14,0x14},
+    {0x00,0x41,0x22,0x14,0x08}, {0x02,0x01,0x51,0x09,0x06}, {0x32,0x49,0x79,0x41,0x3E},
+    {0x7E,0x11,0x11,0x11,0x7E}, {0x7F,0x49,0x49,0x49,0x36}, {0x3E,0x41,0x41,0x41,0x22},
+    {0x7F,0x41,0x41,0x22,0x1C}, {0x7F,0x49,0x49,0x49,0x41}, {0x7F,0x09,0x09,0x09,0x01},
+    {0x3E,0x41,0x49,0x49,0x7A}, {0x7F,0x08,0x08,0x08,0x7F}, {0x00,0x41,0x7F,0x41,0x00},
+    {0x20,0x40,0x41,0x3F,0x01}, {0x7F,0x08,0x14,0x22,0x41}, {0x7F,0x40,0x40,0x40,0x40},
+    {0x7F,0x02,0x0C,0x02,0x7F}, {0x7F,0x04,0x08,0x10,0x7F}, {0x3E,0x41,0x41,0x41,0x3E},
+    {0x7F,0x09,0x09,0x09,0x06}, {0x3E,0x41,0x51,0x21,0x5E}, {0x7F,0x09,0x19,0x29,0x46},
+    {0x46,0x49,0x49,0x49,0x31}, {0x01,0x01,0x7F,0x01,0x01}, {0x3F,0x40,0x40,0x40,0x3F},
+    {0x1F,0x20,0x40,0x20,0x1F}, {0x3F,0x40,0x38,0x40,0x3F}, {0x63,0x14,0x08,0x14,0x63},
+    {0x07,0x08,0x70,0x08,0x07}, {0x61,0x51,0x49,0x45,0x43}, {0x00,0x7F,0x41,0x41,0x00},
+    {0x02,0x04,0x08,0x10,0x20}, {0x00,0x41,0x41,0x7F,0x00}, {0x04,0x02,0x01,0x02,0x04},
+    {0x40,0x40,0x40,0x40,0x40}, {0x00,0x01,0x02,0x04,0x00}, {0x20,0x54,0x54,0x54,0x78},
+    {0x7F,0x48,0x44,0x44,0x38}, {0x38,0x44,0x44,0x44,0x20}, {0x38,0x44,0x44,0x48,0x7F},
+    {0x38,0x54,0x54,0x54,0x18}, {0x08,0x7E,0x09,0x01,0x02}, {0x0C,0x52,0x52,0x52,0x3E},
+    {0x7F,0x08,0x04,0x04,0x78}, {0x00,0x44,0x7D,0x40,0x00}, {0x20,0x40,0x44,0x3D,0x00},
+    {0x7F,0x10,0x28,0x44,0x00}, {0x00,0x41,0x7F,0x40,0x00}, {0x7C,0x04,0x18,0x04,0x78},
+    {0x7C,0x08,0x04,0x04,0x78}, {0x38,0x44,0x44,0x44,0x38}, {0x7C,0x14,0x14,0x14,0x08},
+    {0x08,0x14,0x14,0x18,0x7C}, {0x7C,0x08,0x04,0x04,0x08}, {0x48,0x54,0x54,0x54,0x20},
+    {0x04,0x3F,0x44,0x40,0x20}, {0x3C,0x40,0x40,0x20,0x7C}, {0x1C,0x20,0x40,0x20,0x1C},
+    {0x3C,0x40,0x30,0x40,0x3C}, {0x44,0x28,0x10,0x28,0x44}, {0x0C,0x50,0x50,0x50,0x3C},
+    {0x44,0x64,0x54,0x4C,0x44}, {0x00,0x08,0x36,0x41,0x00}, {0x00,0x00,0x7F,0x00,0x00},
+    {0x00,0x41,0x36,0x08,0x00}, {0x08,0x04,0x08,0x10,0x08},
+};
+
+static struct {
+    int fb_fd;
+    int ev_fd;
+    uint8_t* fb_mem;
+    size_t fb_size;
+    uint32_t fb_w;
+    uint32_t fb_h;
+    uint32_t fb_bpp;
+    uint32_t fb_stride;
+    uint16_t buf[UI_W * UI_H];
+} g_ui = {
+    .fb_fd = -1,
+    .ev_fd = -1,
+};
+
+static void fill_rect(int x, int y, int w, int h, uint16_t col) {
+    if(x < 0) { w += x; x = 0; }
+    if(y < 0) { h += y; y = 0; }
+    if(x + w > UI_W) w = UI_W - x;
+    if(y + h > UI_H) h = UI_H - y;
+    for(int yy = y; yy < y + h; yy++) {
+        uint16_t* row = &g_ui.buf[yy * UI_W + x];
+        for(int xx = 0; xx < w; xx++) row[xx] = col;
+    }
+}
+
+static void draw_char(int x, int y, char c, uint16_t col, int scale) {
+    if(c < 32 || c > 126) c = '?';
+    const uint8_t* g = font5x7[(int)c - 32];
+    for(int cx = 0; cx < 5; cx++) {
+        uint8_t bits = g[cx];
+        for(int cy = 0; cy < 7; cy++) {
+            if(bits & (1U << cy)) {
+                fill_rect(x + cx * scale, y + cy * scale, scale, scale, col);
+            }
+        }
+    }
+}
+
+static void draw_str(int x, int y, const char* s, uint16_t col, int scale) {
+    while(*s && x < UI_W) {
+        draw_char(x, y, *s++, col, scale);
+        x += 6 * scale;
+    }
+}
+
+static void fb_flush(void) {
+    if(!g_ui.fb_mem) return;
+    uint32_t copy_w = g_ui.fb_w < UI_W ? g_ui.fb_w : UI_W;
+    uint32_t copy_h = g_ui.fb_h < UI_H ? g_ui.fb_h : UI_H;
+    if(g_ui.fb_bpp == 16) {
+        for(uint32_t y = 0; y < copy_h; y++) {
+            memcpy(g_ui.fb_mem + y * g_ui.fb_stride, &g_ui.buf[y * UI_W], copy_w * 2U);
+        }
+    } else if(g_ui.fb_bpp == 32) {
+        for(uint32_t y = 0; y < copy_h; y++) {
+            uint32_t* dst = (uint32_t*)(g_ui.fb_mem + y * g_ui.fb_stride);
+            for(uint32_t x = 0; x < copy_w; x++) {
+                uint16_t p = g_ui.buf[y * UI_W + x];
+                uint32_t r = ((p >> 11) & 0x1FU) << 3;
+                uint32_t g = ((p >> 5) & 0x3FU) << 2;
+                uint32_t b = (p & 0x1FU) << 3;
+                dst[x] = (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+}
+
+static bool fb_open(void) {
+    const char* devs[2] = {"/dev/fb_lcd", "/dev/fb0"};
+    for(int i = 0; i < 2; i++) {
+        g_ui.fb_fd = open(devs[i], O_RDWR);
+        if(g_ui.fb_fd >= 0) break;
+    }
+    if(g_ui.fb_fd < 0) {
+        fprintf(stderr, "ui: cannot open /dev/fb_lcd or /dev/fb0 (%s)\n", strerror(errno));
+        return false;
+    }
+
+    struct fb_var_screeninfo vinfo;
+    struct fb_fix_screeninfo finfo;
+    if(ioctl(g_ui.fb_fd, FBIOGET_VSCREENINFO, &vinfo) < 0 ||
+       ioctl(g_ui.fb_fd, FBIOGET_FSCREENINFO, &finfo) < 0) {
+        close(g_ui.fb_fd);
+        g_ui.fb_fd = -1;
+        return false;
+    }
+
+    g_ui.fb_w = vinfo.xres;
+    g_ui.fb_h = vinfo.yres;
+    g_ui.fb_bpp = vinfo.bits_per_pixel;
+    g_ui.fb_stride = finfo.line_length;
+    g_ui.fb_size = finfo.smem_len ? finfo.smem_len : (size_t)finfo.line_length * vinfo.yres_virtual;
+
+    g_ui.fb_mem = mmap(NULL, g_ui.fb_size, PROT_READ | PROT_WRITE, MAP_SHARED, g_ui.fb_fd, 0);
+    if(g_ui.fb_mem == MAP_FAILED) {
+        g_ui.fb_mem = NULL;
+        close(g_ui.fb_fd);
+        g_ui.fb_fd = -1;
+        return false;
+    }
+    return true;
+}
+
+static int open_keyboard_evdev(void) {
+    for(int i = 0; i < 16; i++) {
+        char path[64], name[128] = {0};
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY);
+        if(fd < 0) continue;
+        if(ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0) {
+            if(strstr(name, "tca8418") || strstr(name, "keyboard") || strstr(name, "Keyboard")) {
+                (void)ioctl(fd, EVIOCGRAB, 1);
+                return fd;
+            }
+        }
+        close(fd);
+    }
+    return -1;
+}
+
+static void ui_cleanup(void) {
+    if(g_ui.ev_fd >= 0) {
+        (void)ioctl(g_ui.ev_fd, EVIOCGRAB, 0);
+        close(g_ui.ev_fd);
+        g_ui.ev_fd = -1;
+    }
+    if(g_ui.fb_mem) {
+        munmap(g_ui.fb_mem, g_ui.fb_size);
+        g_ui.fb_mem = NULL;
+    }
+    if(g_ui.fb_fd >= 0) {
+        close(g_ui.fb_fd);
+        g_ui.fb_fd = -1;
+    }
+}
+
+static char keycode_to_char(uint16_t code, bool shift) {
+    static const char num_row[] = "1234567890";
+    if(code >= KEY_1 && code <= KEY_0) return num_row[code - KEY_1];
+    static const struct { uint16_t code; char ch; } letters[] = {
+        {KEY_Q,'Q'},{KEY_W,'W'},{KEY_E,'E'},{KEY_R,'R'},{KEY_T,'T'},{KEY_Y,'Y'},
+        {KEY_U,'U'},{KEY_I,'I'},{KEY_O,'O'},{KEY_P,'P'},{KEY_A,'A'},{KEY_S,'S'},
+        {KEY_D,'D'},{KEY_F,'F'},{KEY_G,'G'},{KEY_H,'H'},{KEY_J,'J'},{KEY_K,'K'},
+        {KEY_L,'L'},{KEY_Z,'Z'},{KEY_X,'X'},{KEY_C,'C'},{KEY_V,'V'},{KEY_B,'B'},
+        {KEY_N,'N'},{KEY_M,'M'},
+    };
+    (void)shift;
+    for(size_t i = 0; i < sizeof(letters) / sizeof(letters[0]); i++) {
+        if(letters[i].code == code) return letters[i].ch;
+    }
+    return 0;
+}
+
+static uint16_t wait_key(bool* shift_state) {
+    struct input_event ev;
+    while(read(g_ui.ev_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+        if(ev.type != EV_KEY) continue;
+        if(ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) {
+            if(shift_state) *shift_state = (ev.value != 0);
+            continue;
+        }
+        if(ev.value == 1 || ev.value == 2) {
+            return ev.code;
+        }
+    }
+    return 0;
+}
+
+#define MAX_BMP_FILES 32
+typedef struct {
+    char paths[MAX_BMP_FILES][256];
+    char names[MAX_BMP_FILES][64];
+    int count;
+} BmpList;
+
+static void scan_bmp_dir(BmpList* list, const char* dir_path) {
+    DIR* d = opendir(dir_path);
+    if(!d) return;
+    struct dirent* ent;
+    while((ent = readdir(d)) != NULL && list->count < MAX_BMP_FILES) {
+        size_t len = strlen(ent->d_name);
+        if(len > 4 && strcmp(ent->d_name + len - 4, ".bmp") == 0) {
+            snprintf(list->paths[list->count], 256, "%s/%s", dir_path, ent->d_name);
+            snprintf(list->names[list->count], 64, "%s", ent->d_name);
+            list->count++;
+        }
+    }
+    closedir(d);
+}
+
+static void draw_header(const char* title, const char* status) {
+    fill_rect(0, 0, UI_W, UI_H, COL_BG);
+    fill_rect(0, 0, UI_W, 20, COL_HDR);
+    draw_str(6, 6, title, COL_TEXT, 1);
+    if(status && status[0]) {
+        fill_rect(0, UI_H - 16, UI_W, 16, COL_PANEL);
+        draw_str(6, UI_H - 12, status, COL_ACCENT, 1);
+    }
+}
+
+static void ui_enter_barcode(char barcode[18]) {
+    size_t len = strlen(barcode);
+    bool shift = false;
+    while(1) {
+        draw_header("TagTinker - Barcode (17 chars)", "Enter=Save  Bksp=Del  Esc=Back");
+        fill_rect(10, 40, 300, 34, COL_PANEL);
+        draw_str(18, 48, len ? barcode : "_", COL_TEXT, 2);
+
+        if(tagtinker_is_barcode_valid(barcode)) {
+            TagTinkerTagProfile prof;
+            if(tagtinker_barcode_to_profile(barcode, &prof)) {
+                char info[64];
+                snprintf(info, sizeof(info), "%s (%ux%u)", prof.model_name, prof.width, prof.height);
+                draw_str(10, 88, info, COL_ACCENT, 1);
+            } else {
+                draw_str(10, 88, "Valid barcode (unknown type)", COL_WARN, 1);
+            }
+        } else {
+            draw_str(10, 88, "Format: 17 chars (e.g. N401234567891317H)", COL_MUTED, 1);
+        }
+        fb_flush();
+
+        uint16_t k = wait_key(&shift);
+        if(k == KEY_ESC) return;
+        if(k == KEY_ENTER && len == 17) return;
+        if(k == KEY_BACKSPACE && len > 0) {
+            barcode[--len] = '\0';
+        } else if(len < 17) {
+            char ch = keycode_to_char(k, shift);
+            if(ch) {
+                barcode[len++] = ch;
+                barcode[len] = '\0';
+            }
+        }
+    }
+}
+
+static void ui_scan_camera(char barcode[18], char status[64]) {
+    draw_header("TagTinker - Camera Scan", "Capturing via rpicam-still...");
+    draw_str(16, 60, "Point camera at ESL barcode...", COL_TEXT, 1);
+    fb_flush();
+
+    if(access("/usr/bin/zbarimg", X_OK) != 0 && access("/bin/zbarimg", X_OK) != 0) {
+        snprintf(status, 64, "Install zbar-tools: sudo apt install zbar-tools");
+        return;
+    }
+
+    int rc = system("rpicam-still -t 400 -n --width 1280 --height 720 -o /tmp/tt_cam.jpg >/dev/null 2>&1");
+    if(rc != 0) {
+        snprintf(status, 64, "Camera capture failed (rpicam-still)");
+        return;
+    }
+
+    FILE* p = popen("zbarimg --raw -q /tmp/tt_cam.jpg 2>/dev/null", "r");
+    if(!p) {
+        snprintf(status, 64, "zbarimg exec failed");
+        return;
+    }
+    char line[64] = {0};
+    if(fgets(line, sizeof(line), p)) {
+        size_t l = strlen(line);
+        while(l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = '\0';
+        if(tagtinker_is_barcode_valid(line)) {
+            memcpy(barcode, line, 18);
+            snprintf(status, 64, "Scanned: %s", barcode);
+            pclose(p);
+            return;
+        }
+    }
+    pclose(p);
+    snprintf(status, 64, "No 17-char barcode detected");
+}
+
+static void ui_send_bmp(const char* barcode, char status[64]) {
+    if(!tagtinker_is_barcode_valid(barcode)) {
+        snprintf(status, 64, "Set a valid 17-char barcode first");
+        return;
+    }
+    BmpList list = {0};
+    scan_bmp_dir(&list, ".");
+    scan_bmp_dir(&list, "../etiquette");
+    if(list.count == 0) {
+        snprintf(status, 64, "No .bmp files found in . or ../etiquette");
+        return;
+    }
+
+    int sel = 0;
+    uint8_t page = 0;
+    while(1) {
+        draw_header("TagTinker - Select BMP", "Up/Dn=File  L/R=Page  Enter=TX  Esc=Back");
+        for(int i = 0; i < list.count && i < 7; i++) {
+            int y = 26 + i * 16;
+            if(i == sel) fill_rect(4, y - 2, 162, 12, COL_PANEL);
+            draw_str(8, y, list.names[i], i == sel ? COL_ACCENT : COL_TEXT, 1);
+        }
+
+        TagTinkerBmp bmp;
+        if(tagtinker_bmp_load(list.paths[sel], &bmp)) {
+            int pw = bmp.width < 136 ? bmp.width : 136;
+            int ph = bmp.height < 120 ? bmp.height : 120;
+            int ox = 176, oy = 24;
+            fill_rect(ox - 2, oy - 2, pw + 4, ph + 4, COL_PANEL);
+            for(int y = 0; y < ph; y++) {
+                uint32_t sy = (uint32_t)y * bmp.height / (uint32_t)ph;
+                for(int x = 0; x < pw; x++) {
+                    uint32_t sx = (uint32_t)x * bmp.width / (uint32_t)pw;
+                    size_t idx = sy * bmp.width + sx;
+                    uint16_t col = bmp.mono[idx] ? RGB565(240, 240, 240) : RGB565(10, 10, 10);
+                    if(bmp.has_accent && bmp.accent[idx] == 0) col = COL_ERR;
+                    g_ui.buf[(oy + y) * UI_W + (ox + x)] = col;
+                }
+            }
+            char pg[24];
+            snprintf(pg, sizeof(pg), "Page: %u", page);
+            draw_str(176, UI_H - 28, pg, COL_WARN, 1);
+            tagtinker_bmp_free(&bmp);
+        }
+        fb_flush();
+
+        uint16_t k = wait_key(NULL);
+        if(k == KEY_ESC) return;
+        if(k == KEY_UP || k == KEY_W) sel = (sel + list.count - 1) % list.count;
+        else if(k == KEY_DOWN || k == KEY_S) sel = (sel + 1) % list.count;
+        else if(k == KEY_LEFT || k == KEY_A) page = (uint8_t)((page + 7U) & 7U);
+        else if(k == KEY_RIGHT || k == KEY_D) page = (uint8_t)((page + 1U) & 7U);
+        else if(k == KEY_ENTER) {
+            draw_header("TagTinker - Transmitting...", list.names[sel]);
+            draw_str(16, 60, "Sending IR frames (PP4 1.25MHz)...", COL_ACCENT, 1);
+            fb_flush();
+
+            TagTinkerBmp tx_bmp;
+            if(tagtinker_bmp_load(list.paths[sel], &tx_bmp)) {
+                uint8_t plid[4];
+                TagTinkerTagProfile prof = {0};
+                tagtinker_barcode_to_plid(barcode, plid);
+                tagtinker_barcode_to_profile(barcode, &prof);
+                bool color_m = prof.known && (prof.type_code == 1503U || prof.type_code == 1605U);
+                TagTinkerImagePayload payload;
+                bool ok = tagtinker_encode_image_payload(
+                    tx_bmp.mono, tx_bmp.width, tx_bmp.height, color_m,
+                    color_m ? TagTinkerCompressionRaw : TagTinkerCompressionAuto, &payload);
+                if(ok) {
+                    uint8_t frame[TAGTINKER_MAX_FRAME_SIZE];
+                    size_t len = tagtinker_make_ping_frame(frame, plid);
+                    ok = tagtinker_ir_transmit(frame, len, color_m ? 400U : 250U, 2U);
+                    if(ok) {
+                        len = tagtinker_make_image_param_frame(
+                            frame, plid, (uint16_t)payload.byte_count, payload.comp_type,
+                            page, tx_bmp.width, tx_bmp.height, 0, 0);
+                        ok = tagtinker_ir_transmit(frame, len, 10U, 2U);
+                    }
+                    size_t nf = payload.byte_count / TAGTINKER_IMAGE_DATA_BYTES_PER_FRAME;
+                    for(size_t i = 0; ok && i < nf; i++) {
+                        len = tagtinker_make_image_data_frame(
+                            frame, plid, (uint16_t)i,
+                            payload.data + i * TAGTINKER_IMAGE_DATA_BYTES_PER_FRAME);
+                        ok = tagtinker_ir_transmit(frame, len, 3U, 2U);
+                    }
+                    if(ok) {
+                        len = tagtinker_make_refresh_frame(frame, plid);
+                        ok = tagtinker_ir_transmit(frame, len, 10U, 2U);
+                    }
+                    tagtinker_free_image_payload(&payload);
+                }
+                tagtinker_bmp_free(&tx_bmp);
+                snprintf(status, 64, ok ? "Image sent!" : "TX failed");
+            }
+            return;
+        }
+    }
+}
+
+int tagtinker_ui_run(void) {
+    if(!fb_open()) return 1;
+    g_ui.ev_fd = open_keyboard_evdev();
+    if(g_ui.ev_fd < 0) {
+        fprintf(stderr, "ui: no evdev keyboard found (run with sudo)\n");
+        ui_cleanup();
+        return 1;
+    }
+
+    char barcode[18] = {0};
+    char status[64] = "Ready (GPIO12 PWM0+DMA)";
+    uint8_t color_idx = 1; /* Green */
+    uint8_t page = 0;
+    int sel = 0;
+    const int item_count = 8;
+
+    while(1) {
+        char items[8][48];
+        snprintf(items[0], 48, "Broadcast: Debug Screen");
+        snprintf(items[1], 48, "Broadcast: LED (%s)", tagtinker_led_color_name(color_idx));
+        snprintf(items[2], 48, "Broadcast: Page (%u)", page);
+        snprintf(items[3], 48, "Target: %s", barcode[0] ? barcode : "<enter barcode>");
+        snprintf(items[4], 48, "Target: Scan Camera");
+        snprintf(items[5], 48, "Target: Send BMP Image");
+        snprintf(items[6], 48, "Target: Ping / Wakeup (400)");
+        snprintf(items[7], 48, "Quit");
+
+        draw_header("TagTinker Cardputer Zero", status);
+        for(int i = 0; i < item_count; i++) {
+            int y = 24 + i * 16;
+            if(i == sel) fill_rect(6, y - 2, UI_W - 12, 12, COL_PANEL);
+            draw_str(12, y, items[i], i == sel ? COL_ACCENT : COL_TEXT, 1);
+        }
+        fb_flush();
+
+        uint16_t k = wait_key(NULL);
+        if(k == KEY_ESC || k == KEY_Q) break;
+        if(k == KEY_UP || k == KEY_W) sel = (sel + item_count - 1) % item_count;
+        else if(k == KEY_DOWN || k == KEY_S) sel = (sel + 1) % item_count;
+        else if(k == KEY_LEFT || k == KEY_A) {
+            if(sel == 1) color_idx = (uint8_t)((color_idx + TAGTINKER_LED_COLOR_COUNT - 1U) % TAGTINKER_LED_COLOR_COUNT);
+            if(sel == 2) page = (uint8_t)((page + 7U) & 7U);
+        } else if(k == KEY_RIGHT || k == KEY_D) {
+            if(sel == 1) color_idx = (uint8_t)((color_idx + 1U) % TAGTINKER_LED_COLOR_COUNT);
+            if(sel == 2) page = (uint8_t)((page + 1U) & 7U);
+        } else if(k == KEY_ENTER) {
+            uint8_t frame[TAGTINKER_MAX_FRAME_SIZE];
+            if(sel == 0) {
+                size_t len = tagtinker_build_broadcast_debug_frame(frame);
+                snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "Debug sent" : "TX err");
+            } else if(sel == 1) {
+                size_t len = tagtinker_build_broadcast_led_frame(frame, 5, false, color_idx, TagTinkerLedEncSubcmd);
+                snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "LED sent" : "TX err");
+            } else if(sel == 2) {
+                size_t len = tagtinker_build_broadcast_page_frame(frame, page, false, 10);
+                snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "Page sent" : "TX err");
+            } else if(sel == 3) {
+                ui_enter_barcode(barcode);
+            } else if(sel == 4) {
+                ui_scan_camera(barcode, status);
+            } else if(sel == 5) {
+                ui_send_bmp(barcode, status);
+            } else if(sel == 6) {
+                uint8_t plid[4];
+                if(tagtinker_barcode_to_plid(barcode, plid)) {
+                    size_t len = tagtinker_make_ping_frame(frame, plid);
+                    snprintf(status, 64, tagtinker_ir_transmit(frame, len, 400, 1) ? "Wakeup sent" : "TX err");
+                } else {
+                    snprintf(status, 64, "Set valid barcode first");
+                }
+            } else if(sel == 7) {
+                break;
+            }
+        }
+    }
+
+    ui_cleanup();
+    return 0;
+}

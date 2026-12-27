@@ -7,6 +7,7 @@
 #include "bmp/bmp_loader.h"
 #include "ir/tagtinker_ir.h"
 #include "proto/tagtinker_proto.h"
+#include "ui/fb_ui.h"
 
 #include <ctype.h>
 #include <signal.h>
@@ -30,6 +31,7 @@ static void print_usage(const char* prog) {
         "  --dma-chan <0..14>  BCM2837 DMA channel (default: 5)\n"
         "  -v, --verbose       Verbose output\n\n"
         "Commands:\n"
+        "  ui                                          Launch 320x170 LCD + keyboard UI\n"
         "  info <barcode>                              Decode 17-char ESL barcode (e.g. N...1317H)\n"
         "  ping <barcode>                              Wake/ping a target tag\n"
         "  wakeup <barcode> [repeats]                  Enhanced wakeup burst (default: 400)\n"
@@ -393,7 +395,9 @@ int main(int argc, char** argv) {
     if(!tagtinker_ir_init(&ir_cfg)) return 1;
 
     int rc = 1;
-    if(strcmp(cmd, "ping") == 0) {
+    if(strcmp(cmd, "ui") == 0) {
+        rc = tagtinker_ui_run();
+    } else if(strcmp(cmd, "ping") == 0) {
         if(arg_idx + 1 < argc) rc = cmd_ping(argv[arg_idx + 1]);
     } else if(strcmp(cmd, "wakeup") == 0) {
         rc = cmd_wakeup(argc - arg_idx, argv + arg_idx);

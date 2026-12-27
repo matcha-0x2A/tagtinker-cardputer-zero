@@ -6,7 +6,8 @@ SRCS = \
 	src/main.c \
 	src/proto/tagtinker_proto.c \
 	src/ir/bcm2837_ir.c \
-	src/bmp/bmp_loader.c
+	src/bmp/bmp_loader.c \
+	src/ui/fb_ui.c
 
 OBJS = $(patsubst src/%.c,build/%.o,$(SRCS))
 TARGET = tagtinker
