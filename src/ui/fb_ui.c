@@ -277,16 +277,16 @@ static void draw_header(const char* title, const char* status) {
 }
 
 static bool is_key_up(uint16_t k) {
-    return k == KEY_UP || k == KEY_W || k == KEY_SEMICOLON || k == KEY_K;
+    return k == KEY_UP || k == KEY_F || k == KEY_W || k == KEY_SEMICOLON || k == KEY_K;
 }
 static bool is_key_down(uint16_t k) {
-    return k == KEY_DOWN || k == KEY_S || k == KEY_DOT || k == KEY_J;
+    return k == KEY_DOWN || k == KEY_X || k == KEY_S || k == KEY_DOT || k == KEY_J;
 }
 static bool is_key_left(uint16_t k) {
-    return k == KEY_LEFT || k == KEY_A || k == KEY_COMMA || k == KEY_H;
+    return k == KEY_LEFT || k == KEY_Z || k == KEY_A || k == KEY_COMMA || k == KEY_H;
 }
 static bool is_key_right(uint16_t k) {
-    return k == KEY_RIGHT || k == KEY_D || k == KEY_SLASH || k == KEY_L;
+    return k == KEY_RIGHT || k == KEY_C || k == KEY_D || k == KEY_SLASH || k == KEY_L;
 }
 static bool is_key_ok(uint16_t k) {
     return k == KEY_ENTER || k == KEY_KPENTER || k == KEY_SPACE;
