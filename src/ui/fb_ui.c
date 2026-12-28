@@ -16,6 +16,8 @@
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/input.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -468,17 +470,177 @@ static void ui_enter_barcode(char barcode[18]) {
     }
 }
 
-static void ui_select_barcode(BarcodeStore* store, char barcode[18]) {
-    if(store->count == 0) {
-        ui_enter_barcode(barcode);
-        remember_barcode(store, barcode);
-        return;
+static bool ui_scan_camera(BarcodeStore* store, char barcode[18], char status[64]) {
+    if(access("/usr/bin/zbarimg", X_OK) != 0 && access("/bin/zbarimg", X_OK) != 0) {
+        snprintf(status, 64, "Missing zbarimg (apt install zbar-tools)");
+        return false;
+    }
+    if(access("/usr/bin/rpicam-vid", X_OK) != 0 && access("/bin/rpicam-vid", X_OK) != 0) {
+        snprintf(status, 64, "Missing rpicam-vid");
+        return false;
     }
 
+    const int cam_w = 1280;
+    const int cam_h = 720;
+    const size_t y_size = (size_t)cam_w * (size_t)cam_h;
+    const size_t yuv_size = y_size + y_size / 2U;
+    uint8_t* yuv = malloc(yuv_size);
+    if(!yuv) {
+        snprintf(status, 64, "Out of memory");
+        return false;
+    }
+
+    draw_header("TagTinker - Camera Scan", "Aim barcode in box  Enter:Scan  Esc:Back");
+    draw_str(6, 23, "Starting camera...", COL_WARN, 1);
+    fb_flush();
+
+    int pipefd[2];
+    if(pipe(pipefd) != 0) {
+        free(yuv);
+        snprintf(status, 64, "Pipe error");
+        return false;
+    }
+
+    pid_t cam_pid = fork();
+    if(cam_pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        free(yuv);
+        snprintf(status, 64, "Fork error");
+        return false;
+    }
+    if(cam_pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        int devnull = open("/dev/null", O_RDWR);
+        if(devnull >= 0) {
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        close(pipefd[1]);
+        execlp("rpicam-vid", "rpicam-vid",
+               "-t", "0", "-n", "--codec", "yuv420",
+               "--mode", "1920:1080",
+               "--roi", "0.15,0.15,0.7,0.7",
+               "--width", "1280", "--height", "720",
+               "--framerate", "10",
+               "--hflip", "--vflip",
+               "--exposure", "sport",
+               "--sharpness", "2.0",
+               "-o", "-", NULL);
+        _exit(127);
+    }
+    close(pipefd[1]);
+
+    size_t got = 0;
+    int frame_cnt = 0;
+    bool found = false;
+    bool force_scan = false;
+    char cam_msg[48] = "Scanning...";
+
+    while(1) {
+        struct pollfd fds[2];
+        fds[0].fd = pipefd[0];
+        fds[0].events = POLLIN;
+        fds[1].fd = g_ui.ev_fd;
+        fds[1].events = POLLIN;
+
+        int pr = poll(fds, 2, 200);
+        if(pr < 0) {
+            if(errno == EINTR) continue;
+            break;
+        }
+
+        if(fds[1].revents & POLLIN) {
+            struct input_event ev;
+            while(read(g_ui.ev_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                if(ev.type == EV_KEY && (ev.value == 1 || ev.value == 2)) {
+                    if(is_key_back(ev.code)) goto done;
+                    if(is_key_ok(ev.code)) force_scan = true;
+                }
+                struct pollfd p1 = {g_ui.ev_fd, POLLIN, 0};
+                if(poll(&p1, 1, 0) <= 0) break;
+            }
+        }
+
+        if(fds[0].revents & (POLLIN | POLLHUP)) {
+            ssize_t r = read(pipefd[0], yuv + got, yuv_size - got);
+            if(r <= 0) break;
+            got += (size_t)r;
+            if(got < yuv_size) continue;
+            got = 0;
+            frame_cnt++;
+
+            /* Render 1280x720 Y-plane downsampled 4x (320x180, crop 134 rows) */
+            draw_header("TagTinker - Camera Scan", "Aim barcode in box  Enter:Scan  Esc:Back");
+            for(int dy = 0; dy < 134; dy++) {
+                int sy = (dy + 23) * 4;
+                const uint8_t* src_row = yuv + (size_t)sy * (size_t)cam_w;
+                uint16_t* dst_row = g_ui.buf + (size_t)(20 + dy) * UI_W;
+                for(int dx = 0; dx < UI_W; dx++) {
+                    uint8_t yv = src_row[dx * 4];
+                    uint16_t c = (uint16_t)(((yv >> 3) << 11) | ((yv >> 2) << 5) | (yv >> 3));
+                    dst_row[dx] = c;
+                }
+            }
+            /* Center target reticle */
+            fill_rect(40, 55, 240, 1, COL_ACCENT);
+            fill_rect(40, 119, 240, 1, COL_ACCENT);
+            fill_rect(40, 55, 1, 65, COL_ACCENT);
+            fill_rect(280, 55, 1, 65, COL_ACCENT);
+            draw_str(6, 23, cam_msg, COL_WARN, 1);
+            fb_flush();
+
+            if(force_scan || (frame_cnt % 4) == 0) {
+                force_scan = false;
+                FILE* pgm = fopen("/tmp/tt_scan.pgm", "wb");
+                if(pgm) {
+                    fprintf(pgm, "P5\n%d %d\n255\n", cam_w, cam_h);
+                    fwrite(yuv, 1, y_size, pgm);
+                    fclose(pgm);
+                    FILE* p = popen("zbarimg --raw -q /tmp/tt_scan.pgm 2>/dev/null", "r");
+                    if(p) {
+                        char line[64] = {0};
+                        if(fgets(line, sizeof(line), p)) {
+                            size_t l = strlen(line);
+                            while(l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r' || line[l - 1] == ' ')) {
+                                line[--l] = '\0';
+                            }
+                            if(tagtinker_is_barcode_valid(line)) {
+                                snprintf(barcode, 18, "%s", line);
+                                remember_barcode(store, barcode);
+                                snprintf(status, 64, "Scanned: %s", barcode);
+                                found = true;
+                                pclose(p);
+                                goto done;
+                            } else if(line[0]) {
+                                snprintf(cam_msg, sizeof(cam_msg), "Read: %.20s (need 17ch)", line);
+                            }
+                        }
+                        pclose(p);
+                    }
+                }
+            }
+        }
+    }
+
+done:
+    close(pipefd[0]);
+    kill(cam_pid, SIGTERM);
+    waitpid(cam_pid, NULL, 0);
+    unlink("/tmp/tt_scan.pgm");
+    free(yuv);
+    if(!found && strcmp(cam_msg, "Scanning...") == 0) {
+        snprintf(status, 64, "Camera scan cancelled");
+    }
+    return found;
+}
+
+static void ui_select_barcode(BarcodeStore* store, char barcode[18], char status[64]) {
     int sel = 0;
     while(1) {
-        int total = store->count + 1;
-        draw_header("TagTinker - Known Barcodes", "F/X:Nav  Enter:Sel  Bksp:Del  Esc:Back");
+        int total = store->count + 2;
+        draw_header("TagTinker - Target Barcode", "F/X:Nav  Enter:Sel  Bksp:Del  Esc:Back");
         int start = sel >= 7 ? sel - 6 : 0;
         for(int row = 0; row < 7 && (start + row) < total; row++) {
             int idx = start + row;
@@ -486,8 +648,10 @@ static void ui_select_barcode(BarcodeStore* store, char barcode[18]) {
             if(idx == sel) fill_rect(6, y - 2, UI_W - 12, 12, COL_PANEL);
             if(idx == 0) {
                 draw_str(12, y, "+ Enter new barcode", sel == 0 ? COL_ACCENT : COL_TEXT, 1);
+            } else if(idx == 1) {
+                draw_str(12, y, "* Scan with Camera", sel == 1 ? COL_ACCENT : COL_TEXT, 1);
             } else {
-                const char* bc = store->items[idx - 1];
+                const char* bc = store->items[idx - 2];
                 TagTinkerTagProfile prof;
                 char line[56];
                 if(tagtinker_barcode_to_profile(bc, &prof)) {
@@ -504,20 +668,22 @@ static void ui_select_barcode(BarcodeStore* store, char barcode[18]) {
         if(is_key_back(k)) return;
         if(is_key_up(k)) sel = (sel + total - 1) % total;
         else if(is_key_down(k)) sel = (sel + 1) % total;
-        else if(k == KEY_BACKSPACE && sel > 0) {
-            int del_idx = sel - 1;
+        else if(k == KEY_BACKSPACE && sel >= 2) {
+            int del_idx = sel - 2;
             for(int i = del_idx; i < store->count - 1; i++) {
                 memcpy(store->items[i], store->items[i + 1], 18);
             }
             store->count--;
             save_barcodes(store);
-            if(sel >= store->count + 1) sel = store->count;
+            if(sel >= store->count + 2) sel = store->count + 1;
         } else if(is_key_ok(k)) {
             if(sel == 0) {
                 ui_enter_barcode(barcode);
                 remember_barcode(store, barcode);
+            } else if(sel == 1) {
+                (void)ui_scan_camera(store, barcode, status);
             } else {
-                snprintf(barcode, 18, "%s", store->items[sel - 1]);
+                snprintf(barcode, 18, "%s", store->items[sel - 2]);
                 remember_barcode(store, barcode);
             }
             return;
@@ -742,7 +908,7 @@ int tagtinker_ui_run(bool ir_ready) {
                     snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "Page sent" : "TX err");
                 }
             } else if(sel == 3) {
-                ui_select_barcode(&bc_store, barcode);
+                ui_select_barcode(&bc_store, barcode, status);
             } else if(sel == 4) {
                 ui_send_bmp(barcode, status);
             } else if(sel == 5) {
