@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-0.3.0}"
+VERSION="${1:-0.3.3}"
 ARCH="${ARCH:-arm64}"
 PKG_NAME="tagtinker"
 STAGE_DIR="$(mktemp -d)"
@@ -10,7 +10,7 @@ OUT_DEB="${PKG_NAME}_${VERSION}_${ARCH}.deb"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
 make clean
-make CC="${CC:-gcc}"
+make CC="${CC:-gcc}" VERSION="$VERSION"
 make DESTDIR="$STAGE_DIR" PREFIX=/usr install-applaunch
 
 mkdir -p "$STAGE_DIR/DEBIAN"

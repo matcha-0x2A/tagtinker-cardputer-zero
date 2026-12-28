@@ -683,7 +683,11 @@ int tagtinker_ui_run(bool ir_ready) {
         snprintf(items[5], 48, "Target: Ping / Wakeup (400)");
         snprintf(items[6], 48, "Quit");
 
-        draw_header("TagTinker Cardputer Zero", "F/X:Nav  Z/C:Opt  Enter:OK  Esc:Exit");
+#ifndef TAGTINKER_VERSION
+#define TAGTINKER_VERSION "0.3.3"
+#endif
+
+        draw_header("TagTinker v" TAGTINKER_VERSION " - Cardputer Zero", "F/X:Nav  Z/C:Opt  Enter:OK  Esc:Exit");
         draw_str(6, 23, status, COL_WARN, 1);
         for(int i = 0; i < item_count; i++) {
             int y = 37 + i * 16;

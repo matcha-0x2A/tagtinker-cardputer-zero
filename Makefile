@@ -1,4 +1,5 @@
 CC ?= gcc
+VERSION ?= 0.3.3
 CFLAGS ?= -O2 -Wall -Wextra -Werror -std=c11 -D_POSIX_C_SOURCE=200809L
 LDFLAGS ?= -lm
 
@@ -24,7 +25,7 @@ $(TARGET): $(OBJS)
 
 build/%.o: src/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -Isrc -c $< -o $@
+	$(CC) $(CFLAGS) -DTAGTINKER_VERSION=\"$(VERSION)\" -Isrc -c $< -o $@
 
 install: $(TARGET)
 	install -d $(DESTDIR)$(BINDIR)
