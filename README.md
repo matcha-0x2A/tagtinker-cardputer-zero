@@ -38,7 +38,11 @@ This installs `/usr/bin/tagtinker`, the launcher entry `/usr/share/APPLaunch/app
 ```bash
 make
 sudo make install-applaunch
+# Optional: allow passwordless hardware IR commands when launched from APPLaunch
+sudo make install-sudoers
 ```
+
+Without root or `install-sudoers`, the 320x170 UI still opens normally (navigation, barcode decode, BMP preview) and displays a status message if hardware IR lacks root permissions.
 
 To build a `.deb` package locally:
 

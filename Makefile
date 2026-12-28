@@ -15,7 +15,7 @@ TARGET = tagtinker
 PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: all clean install install-applaunch install-deps uninstall test
+.PHONY: all clean install install-applaunch install-sudoers install-deps uninstall test
 
 all: $(TARGET)
 
@@ -31,10 +31,14 @@ install: $(TARGET)
 	install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
 
 install-applaunch: install
-	install -d $(DESTDIR)/usr/share/APPLaunch/applications $(DESTDIR)/usr/share/APPLaunch/share/images $(DESTDIR)/etc/sudoers.d
+	install -d $(DESTDIR)/usr/share/APPLaunch/applications $(DESTDIR)/usr/share/APPLaunch/share/images
 	install -m 644 assets/tagtinker.desktop $(DESTDIR)/usr/share/APPLaunch/applications/tagtinker.desktop
 	install -m 644 assets/tagtinker.png $(DESTDIR)/usr/share/APPLaunch/share/images/tagtinker.png
+
+install-sudoers:
+	install -d $(DESTDIR)/etc/sudoers.d
 	install -m 440 assets/tagtinker.sudoers $(DESTDIR)/etc/sudoers.d/tagtinker
+	@if [ -z "$(DESTDIR)" ] && command -v visudo >/dev/null 2>&1; then visudo -cf /etc/sudoers.d/tagtinker; fi
 
 install-deps:
 	apt-get update && apt-get install -y zbar-tools

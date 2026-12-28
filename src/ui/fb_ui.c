@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define UI_W 320
@@ -194,6 +195,32 @@ static int open_keyboard_evdev(void) {
         close(fd);
     }
     return -1;
+}
+
+static bool g_ir_ready = false;
+static bool g_ir_via_sudo = false;
+
+static bool run_sudo_ir(const char* const argv[]) {
+    pid_t pid = fork();
+    if(pid < 0) return false;
+    if(pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        if(devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        execvp("sudo", (char* const*)argv);
+        _exit(127);
+    }
+    int st = 0;
+    if(waitpid(pid, &st, 0) < 0) return false;
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+static bool probe_sudo_ir(void) {
+    const char* const argv[] = {"sudo", "-n", "-l", "/usr/bin/tagtinker", "debug", NULL};
+    return run_sudo_ir(argv);
 }
 
 static void ui_cleanup(void) {
@@ -385,9 +412,24 @@ static void ui_send_bmp(const char* barcode, char status[64]) {
         else if(is_key_left(k)) page = (uint8_t)((page + 7U) & 7U);
         else if(is_key_right(k)) page = (uint8_t)((page + 1U) & 7U);
         else if(is_key_ok(k)) {
+            if(!g_ir_ready && !g_ir_via_sudo) {
+                snprintf(status, 64, "No IR root rights (use sudo)");
+                return;
+            }
             draw_header("TagTinker - Transmitting...", list.names[sel]);
             draw_str(16, 60, "Sending IR frames (PP4 1.25MHz)...", COL_ACCENT, 1);
             fb_flush();
+
+            if(g_ir_via_sudo && !g_ir_ready) {
+                char pg_arg[8];
+                snprintf(pg_arg, sizeof(pg_arg), "%u", page);
+                const char* const argv[] = {
+                    "sudo", "-n", "/usr/bin/tagtinker", "image",
+                    barcode, list.paths[sel], "--page", pg_arg, NULL
+                };
+                snprintf(status, 64, run_sudo_ir(argv) ? "Image sent!" : "TX failed");
+                return;
+            }
 
             TagTinkerBmp tx_bmp;
             if(tagtinker_bmp_load(list.paths[sel], &tx_bmp)) {
@@ -431,17 +473,27 @@ static void ui_send_bmp(const char* barcode, char status[64]) {
     }
 }
 
-int tagtinker_ui_run(void) {
+int tagtinker_ui_run(bool ir_ready) {
     if(!fb_open()) return 1;
     g_ui.ev_fd = open_keyboard_evdev();
     if(g_ui.ev_fd < 0) {
-        fprintf(stderr, "ui: no evdev keyboard found (run with sudo)\n");
+        fprintf(stderr, "ui: no evdev keyboard found (check input group or run with sudo)\n");
         ui_cleanup();
         return 1;
     }
 
+    g_ir_ready = ir_ready;
+    g_ir_via_sudo = (!ir_ready) && probe_sudo_ir();
+
     char barcode[18] = {0};
-    char status[64] = "Ready (GPIO12 PWM0+DMA)";
+    char status[64];
+    if(g_ir_ready) {
+        snprintf(status, 64, "Ready (GPIO12 PWM0+DMA)");
+    } else if(g_ir_via_sudo) {
+        snprintf(status, 64, "Ready (sudo IR)");
+    } else {
+        snprintf(status, 64, "No IR root (UI only; use sudo)");
+    }
     uint8_t color_idx = 1; /* Green */
     uint8_t page = 0;
     int sel = 0;
@@ -478,25 +530,60 @@ int tagtinker_ui_run(void) {
         } else if(is_key_ok(k)) {
             uint8_t frame[TAGTINKER_MAX_FRAME_SIZE];
             if(sel == 0) {
-                size_t len = tagtinker_build_broadcast_debug_frame(frame);
-                snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "Debug sent" : "TX err");
+                if(!g_ir_ready && !g_ir_via_sudo) {
+                    snprintf(status, 64, "No IR root rights (use sudo)");
+                } else if(g_ir_via_sudo && !g_ir_ready) {
+                    const char* const argv[] = {"sudo", "-n", "/usr/bin/tagtinker", "debug", NULL};
+                    snprintf(status, 64, run_sudo_ir(argv) ? "Debug sent" : "TX err");
+                } else {
+                    size_t len = tagtinker_build_broadcast_debug_frame(frame);
+                    snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "Debug sent" : "TX err");
+                }
             } else if(sel == 1) {
-                size_t len = tagtinker_build_broadcast_led_frame(frame, 5, false, color_idx, TagTinkerLedEncSubcmd);
-                snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "LED sent" : "TX err");
+                if(!g_ir_ready && !g_ir_via_sudo) {
+                    snprintf(status, 64, "No IR root rights (use sudo)");
+                } else if(g_ir_via_sudo && !g_ir_ready) {
+                    const char* const argv[] = {
+                        "sudo", "-n", "/usr/bin/tagtinker", "led", "broadcast",
+                        tagtinker_led_color_name(color_idx), "5", NULL
+                    };
+                    snprintf(status, 64, run_sudo_ir(argv) ? "LED sent" : "TX err");
+                } else {
+                    size_t len = tagtinker_build_broadcast_led_frame(frame, 5, false, color_idx, TagTinkerLedEncSubcmd);
+                    snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "LED sent" : "TX err");
+                }
             } else if(sel == 2) {
-                size_t len = tagtinker_build_broadcast_page_frame(frame, page, false, 10);
-                snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "Page sent" : "TX err");
+                if(!g_ir_ready && !g_ir_via_sudo) {
+                    snprintf(status, 64, "No IR root rights (use sudo)");
+                } else if(g_ir_via_sudo && !g_ir_ready) {
+                    char pg_arg[8];
+                    snprintf(pg_arg, sizeof(pg_arg), "%u", page);
+                    const char* const argv[] = {
+                        "sudo", "-n", "/usr/bin/tagtinker", "page", "broadcast", pg_arg, NULL
+                    };
+                    snprintf(status, 64, run_sudo_ir(argv) ? "Page sent" : "TX err");
+                } else {
+                    size_t len = tagtinker_build_broadcast_page_frame(frame, page, false, 10);
+                    snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "Page sent" : "TX err");
+                }
             } else if(sel == 3) {
                 ui_enter_barcode(barcode);
             } else if(sel == 4) {
                 ui_send_bmp(barcode, status);
             } else if(sel == 5) {
                 uint8_t plid[4];
-                if(tagtinker_barcode_to_plid(barcode, plid)) {
+                if(!tagtinker_barcode_to_plid(barcode, plid)) {
+                    snprintf(status, 64, "Set valid barcode first");
+                } else if(!g_ir_ready && !g_ir_via_sudo) {
+                    snprintf(status, 64, "No IR root rights (use sudo)");
+                } else if(g_ir_via_sudo && !g_ir_ready) {
+                    const char* const argv[] = {
+                        "sudo", "-n", "/usr/bin/tagtinker", "wakeup", barcode, "400", NULL
+                    };
+                    snprintf(status, 64, run_sudo_ir(argv) ? "Wakeup sent" : "TX err");
+                } else {
                     size_t len = tagtinker_make_ping_frame(frame, plid);
                     snprintf(status, 64, tagtinker_ir_transmit(frame, len, 400, 1) ? "Wakeup sent" : "TX err");
-                } else {
-                    snprintf(status, 64, "Set valid barcode first");
                 }
             } else if(sel == 6) {
                 break;

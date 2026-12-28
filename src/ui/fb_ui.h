@@ -6,4 +6,6 @@
 
 #pragma once
 
-int tagtinker_ui_run(void);
+#include <stdbool.h>
+
+int tagtinker_ui_run(bool ir_ready);

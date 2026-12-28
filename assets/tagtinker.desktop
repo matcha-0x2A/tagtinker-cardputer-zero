@@ -2,7 +2,7 @@
 Type=Application
 Name=TagTinker
 Comment=Infrared ESL toolkit (1.25 MHz PP4)
-Exec=/usr/bin/sudo -n -- /usr/bin/tagtinker ui
+Exec=/usr/bin/tagtinker ui
 Icon=/usr/share/APPLaunch/share/images/tagtinker.png
 Terminal=false
 Categories=Utility;

@@ -1,1 +1,6 @@
-%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker ui
+%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker debug
+%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker led *
+%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker page *
+%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker ping *
+%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker wakeup *
+%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker image *

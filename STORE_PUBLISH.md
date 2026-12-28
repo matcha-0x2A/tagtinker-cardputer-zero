@@ -6,9 +6,10 @@ Ce guide résume les étapes et prérequis pour soumettre `tagtinker` au catalog
 
 - Paquet Debian `arm64` généré par [build-deb.sh](scripts/build-deb.sh) (`tagtinker_<version>_arm64.deb`) contenant :
   - `/usr/bin/tagtinker`
-  - `/usr/share/APPLaunch/applications/tagtinker.desktop`
+  - `/usr/share/APPLaunch/applications/tagtinker.desktop` (lance `/usr/bin/tagtinker ui` sans `sudo`, conforme aux règles de chemins du Store)
   - `/usr/share/APPLaunch/share/images/tagtinker.png` (icône 100x100 RGBA)
-  - `/etc/sudoers.d/tagtinker` (`%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker ui`)
+
+> Note : `/etc/sudoers.d/tagtinker` n'est pas inclus dans le `.deb` Store (la politique du Store n'autorise pas `etc/sudoers.d/`). Sans droits `root`, l'UI s'ouvre normalement (navigation, saisie code-barres, aperçu BMP) et indique clairement que l'émission IR nécessite `sudo` (ou `sudo make install-sudoers` en installation locale).
 - CI/CD GitHub Actions ([release.yml](.github/workflows/release.yml)) :
   - Compile et teste en `--dry-run` (`make test`).
   - Cross-compile en `arm64` et produit l'artifact `.deb` sur chaque push sur `main`.

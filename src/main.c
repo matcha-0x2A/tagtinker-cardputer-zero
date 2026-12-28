@@ -392,11 +392,13 @@ int main(int argc, char** argv) {
     signal(SIGINT, handle_sigint);
     signal(SIGTERM, handle_sigint);
 
-    if(!tagtinker_ir_init(&ir_cfg)) return 1;
+    bool is_ui = (strcmp(cmd, "ui") == 0);
+    bool ir_ready = tagtinker_ir_init(&ir_cfg);
+    if(!ir_ready && !is_ui) return 1;
 
     int rc = 1;
-    if(strcmp(cmd, "ui") == 0) {
-        rc = tagtinker_ui_run();
+    if(is_ui) {
+        rc = tagtinker_ui_run(ir_ready);
     } else if(strcmp(cmd, "ping") == 0) {
         if(arg_idx + 1 < argc) rc = cmd_ping(argv[arg_idx + 1]);
     } else if(strcmp(cmd, "wakeup") == 0) {
@@ -413,6 +415,6 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Unknown command: %s\n", cmd);
     }
 
-    tagtinker_ir_deinit();
+    if(ir_ready) tagtinker_ir_deinit();
     return rc;
 }
