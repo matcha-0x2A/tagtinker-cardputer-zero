@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -278,6 +279,82 @@ typedef struct {
     int count;
 } BmpList;
 
+static void get_config_dir(char* out, size_t sz) {
+    const char* home = getenv("HOME");
+    if(!home || !home[0]) home = "/tmp";
+    char cfg_root[256];
+    snprintf(cfg_root, sizeof(cfg_root), "%s/.config", home);
+    (void)mkdir(cfg_root, 0755);
+    snprintf(out, sz, "%s/.config/tagtinker", home);
+    (void)mkdir(out, 0755);
+}
+
+#define MAX_BARCODES 16
+typedef struct {
+    char items[MAX_BARCODES][18];
+    int count;
+} BarcodeStore;
+
+static void load_barcodes(BarcodeStore* store) {
+    store->count = 0;
+    char dir[256], path[280];
+    get_config_dir(dir, sizeof(dir));
+    snprintf(path, sizeof(path), "%s/barcodes.txt", dir);
+    FILE* f = fopen(path, "r");
+    if(!f) return;
+    char line[64];
+    while(fgets(line, sizeof(line), f) && store->count < MAX_BARCODES) {
+        size_t n = strlen(line);
+        while(n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' ')) {
+            line[--n] = '\0';
+        }
+        if(!tagtinker_is_barcode_valid(line)) continue;
+        bool dup = false;
+        for(int i = 0; i < store->count; i++) {
+            if(strcmp(store->items[i], line) == 0) { dup = true; break; }
+        }
+        if(!dup) {
+            snprintf(store->items[store->count], 18, "%s", line);
+            store->count++;
+        }
+    }
+    fclose(f);
+}
+
+static void save_barcodes(const BarcodeStore* store) {
+    char dir[256], path[280];
+    get_config_dir(dir, sizeof(dir));
+    snprintf(path, sizeof(path), "%s/barcodes.txt", dir);
+    FILE* f = fopen(path, "w");
+    if(!f) return;
+    for(int i = 0; i < store->count; i++) {
+        fprintf(f, "%s\n", store->items[i]);
+    }
+    fclose(f);
+}
+
+static void remember_barcode(BarcodeStore* store, const char* bc) {
+    if(!tagtinker_is_barcode_valid(bc)) return;
+    int found = -1;
+    for(int i = 0; i < store->count; i++) {
+        if(strcmp(store->items[i], bc) == 0) { found = i; break; }
+    }
+    if(found == 0) return;
+    if(found > 0) {
+        for(int i = found; i > 0; i--) {
+            memcpy(store->items[i], store->items[i - 1], 18);
+        }
+    } else {
+        int limit = store->count < MAX_BARCODES ? store->count : MAX_BARCODES - 1;
+        for(int i = limit; i > 0; i--) {
+            memcpy(store->items[i], store->items[i - 1], 18);
+        }
+        if(store->count < MAX_BARCODES) store->count++;
+    }
+    snprintf(store->items[0], 18, "%s", bc);
+    save_barcodes(store);
+}
+
 static void scan_bmp_dir(BmpList* list, const char* dir_path) {
     DIR* d = opendir(dir_path);
     if(!d) return;
@@ -285,12 +362,39 @@ static void scan_bmp_dir(BmpList* list, const char* dir_path) {
     while((ent = readdir(d)) != NULL && list->count < MAX_BMP_FILES) {
         size_t len = strlen(ent->d_name);
         if(len > 4 && strcmp(ent->d_name + len - 4, ".bmp") == 0) {
-            snprintf(list->paths[list->count], 256, "%s/%s", dir_path, ent->d_name);
-            snprintf(list->names[list->count], 64, "%s", ent->d_name);
-            list->count++;
+            char raw_path[256], resolved[256];
+            snprintf(raw_path, sizeof(raw_path), "%s/%s", dir_path, ent->d_name);
+            const char* final_path = realpath(raw_path, resolved) ? resolved : raw_path;
+            bool dup = false;
+            for(int i = 0; i < list->count; i++) {
+                if(strcmp(list->paths[i], final_path) == 0) { dup = true; break; }
+            }
+            if(!dup) {
+                snprintf(list->paths[list->count], 256, "%s", final_path);
+                snprintf(list->names[list->count], 64, "%s", ent->d_name);
+                list->count++;
+            }
         }
     }
     closedir(d);
+}
+
+static void scan_all_bmps(BmpList* list) {
+    list->count = 0;
+    scan_bmp_dir(list, ".");
+    scan_bmp_dir(list, "../etiquette");
+    const char* home = getenv("HOME");
+    if(home && home[0]) {
+        char dir[256];
+        snprintf(dir, sizeof(dir), "%s/tagtinker-cardputer-zero", home);
+        scan_bmp_dir(list, dir);
+        snprintf(dir, sizeof(dir), "%s/etiquette", home);
+        scan_bmp_dir(list, dir);
+        snprintf(dir, sizeof(dir), "%s/Pictures", home);
+        scan_bmp_dir(list, dir);
+        scan_bmp_dir(list, home);
+    }
+    scan_bmp_dir(list, "/usr/share/tagtinker/bmp");
 }
 
 static void draw_header(const char* title, const char* status) {
@@ -359,27 +463,83 @@ static void ui_enter_barcode(char barcode[18]) {
     }
 }
 
-static void ui_send_bmp(const char* barcode, char status[64]) {
-    if(!tagtinker_is_barcode_valid(barcode)) {
-        snprintf(status, 64, "Set a valid 17-char barcode first");
+static void ui_select_barcode(BarcodeStore* store, char barcode[18]) {
+    if(store->count == 0) {
+        ui_enter_barcode(barcode);
+        remember_barcode(store, barcode);
         return;
     }
+
+    int sel = 0;
+    while(1) {
+        int total = store->count + 1;
+        draw_header("TagTinker - Known Barcodes", "F/X:Nav  Enter:Sel  Bksp:Del  Esc:Back");
+        int start = sel >= 7 ? sel - 6 : 0;
+        for(int row = 0; row < 7 && (start + row) < total; row++) {
+            int idx = start + row;
+            int y = 26 + row * 16;
+            if(idx == sel) fill_rect(6, y - 2, UI_W - 12, 12, COL_PANEL);
+            if(idx == 0) {
+                draw_str(12, y, "+ Enter new barcode", sel == 0 ? COL_ACCENT : COL_TEXT, 1);
+            } else {
+                const char* bc = store->items[idx - 1];
+                TagTinkerTagProfile prof;
+                char line[56];
+                if(tagtinker_barcode_to_profile(bc, &prof)) {
+                    snprintf(line, sizeof(line), "%s (%ux%u)", bc, prof.width, prof.height);
+                } else {
+                    snprintf(line, sizeof(line), "%s", bc);
+                }
+                draw_str(12, y, line, idx == sel ? COL_ACCENT : COL_TEXT, 1);
+            }
+        }
+        fb_flush();
+
+        uint16_t k = wait_key(NULL);
+        if(is_key_back(k)) return;
+        if(is_key_up(k)) sel = (sel + total - 1) % total;
+        else if(is_key_down(k)) sel = (sel + 1) % total;
+        else if(k == KEY_BACKSPACE && sel > 0) {
+            int del_idx = sel - 1;
+            for(int i = del_idx; i < store->count - 1; i++) {
+                memcpy(store->items[i], store->items[i + 1], 18);
+            }
+            store->count--;
+            save_barcodes(store);
+            if(sel >= store->count + 1) sel = store->count;
+        } else if(is_key_ok(k)) {
+            if(sel == 0) {
+                ui_enter_barcode(barcode);
+                remember_barcode(store, barcode);
+            } else {
+                snprintf(barcode, 18, "%s", store->items[sel - 1]);
+                remember_barcode(store, barcode);
+            }
+            return;
+        }
+    }
+}
+
+static void ui_send_bmp(const char* barcode, char status[64]) {
+    bool has_bc = tagtinker_is_barcode_valid(barcode);
     BmpList list = {0};
-    scan_bmp_dir(&list, ".");
-    scan_bmp_dir(&list, "../etiquette");
+    scan_all_bmps(&list);
     if(list.count == 0) {
-        snprintf(status, 64, "No .bmp files found in . or ../etiquette");
+        snprintf(status, 64, "No .bmp found (~/tagtinker-cardputer-zero)");
         return;
     }
 
     int sel = 0;
     uint8_t page = 0;
     while(1) {
-        draw_header("TagTinker - Select BMP", "F/X:File  Z/C:Page  Enter:TX  Esc:Back");
-        for(int i = 0; i < list.count && i < 7; i++) {
-            int y = 26 + i * 16;
-            if(i == sel) fill_rect(4, y - 2, 162, 12, COL_PANEL);
-            draw_str(8, y, list.names[i], i == sel ? COL_ACCENT : COL_TEXT, 1);
+        draw_header(has_bc ? "TagTinker - Select BMP" : "TagTinker - BMP Preview (no BC)",
+                    "F/X:File  Z/C:Page  Enter:TX  Esc:Back");
+        int start = sel >= 7 ? sel - 6 : 0;
+        for(int row = 0; row < 7 && (start + row) < list.count; row++) {
+            int idx = start + row;
+            int y = 26 + row * 16;
+            if(idx == sel) fill_rect(4, y - 2, 162, 12, COL_PANEL);
+            draw_str(8, y, list.names[idx], idx == sel ? COL_ACCENT : COL_TEXT, 1);
         }
 
         TagTinkerBmp bmp;
@@ -412,6 +572,10 @@ static void ui_send_bmp(const char* barcode, char status[64]) {
         else if(is_key_left(k)) page = (uint8_t)((page + 7U) & 7U);
         else if(is_key_right(k)) page = (uint8_t)((page + 1U) & 7U);
         else if(is_key_ok(k)) {
+            if(!has_bc) {
+                snprintf(status, 64, "Set valid barcode first");
+                return;
+            }
             if(!g_ir_ready && !g_ir_via_sudo) {
                 snprintf(status, 64, "No IR root rights (use sudo)");
                 return;
@@ -485,7 +649,12 @@ int tagtinker_ui_run(bool ir_ready) {
     g_ir_ready = ir_ready;
     g_ir_via_sudo = (!ir_ready) && probe_sudo_ir();
 
+    BarcodeStore bc_store;
+    load_barcodes(&bc_store);
     char barcode[18] = {0};
+    if(bc_store.count > 0) {
+        snprintf(barcode, 18, "%s", bc_store.items[0]);
+    }
     char status[64];
     if(g_ir_ready) {
         snprintf(status, 64, "Ready (GPIO12 PWM0+DMA)");
@@ -568,7 +737,7 @@ int tagtinker_ui_run(bool ir_ready) {
                     snprintf(status, 64, tagtinker_ir_transmit(frame, len, 100, 1) ? "Page sent" : "TX err");
                 }
             } else if(sel == 3) {
-                ui_enter_barcode(barcode);
+                ui_select_barcode(&bc_store, barcode);
             } else if(sel == 4) {
                 ui_send_bmp(barcode, status);
             } else if(sel == 5) {
