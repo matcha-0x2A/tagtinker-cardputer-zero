@@ -4,3 +4,4 @@ tagtinker
 *.d
 *.deb
 .DS_Store
+tagtinker-store-publish/

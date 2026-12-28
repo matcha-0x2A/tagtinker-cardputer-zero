@@ -33,6 +33,21 @@ sudo dpkg -i tagtinker_*_arm64.deb
 
 This installs `/usr/bin/tagtinker`, the launcher entry `/usr/share/APPLaunch/applications/tagtinker.desktop`, and the icon `/usr/share/APPLaunch/share/images/tagtinker.png`.
 
+> **Important (Hardware IR Permissions):**  
+> Driving `GPIO12 / PWM0 + DMA` via `/dev/mem` requires `root` privileges. Per CardputerZero Store policy, the `.deb` package does **not** install `/etc/sudoers.d/` or `setuid` files.  
+> - **Without `root`**: the **TagTinker** UI launches normally from `APPLaunch` (menu, barcode memorization, BMP preview) and displays `No IR root (UI only; use sudo)` when IR transmission is attempted.  
+> - **To enable hardware IR**: either run `sudo tagtinker ui` from a terminal, or grant passwordless `sudo` for the IR subcommands so the `APPLaunch` icon can transmit directly:
+>   ```bash
+>   sudo install -m 440 /dev/stdin /etc/sudoers.d/tagtinker <<'EOF'
+>   %gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker debug
+>   %gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker led *
+>   %gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker page *
+>   %gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker ping *
+>   %gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker wakeup *
+>   %gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker image *
+>   EOF
+>   ```
+
 ### Option 2 - Build from source (on Cardputer Zero)
 
 ```bash
