@@ -276,6 +276,8 @@ static uint16_t wait_key(bool* shift_state) {
 typedef struct {
     char paths[MAX_BMP_FILES][256];
     char names[MAX_BMP_FILES][64];
+    dev_t devs[MAX_BMP_FILES];
+    ino_t inos[MAX_BMP_FILES];
     int count;
 } BmpList;
 
@@ -362,16 +364,19 @@ static void scan_bmp_dir(BmpList* list, const char* dir_path) {
     while((ent = readdir(d)) != NULL && list->count < MAX_BMP_FILES) {
         size_t len = strlen(ent->d_name);
         if(len > 4 && strcmp(ent->d_name + len - 4, ".bmp") == 0) {
-            char raw_path[256], resolved[256];
+            char raw_path[256];
+            struct stat st;
             snprintf(raw_path, sizeof(raw_path), "%s/%s", dir_path, ent->d_name);
-            const char* final_path = realpath(raw_path, resolved) ? resolved : raw_path;
+            if(stat(raw_path, &st) != 0) continue;
             bool dup = false;
             for(int i = 0; i < list->count; i++) {
-                if(strcmp(list->paths[i], final_path) == 0) { dup = true; break; }
+                if(list->devs[i] == st.st_dev && list->inos[i] == st.st_ino) { dup = true; break; }
             }
             if(!dup) {
-                snprintf(list->paths[list->count], 256, "%s", final_path);
+                snprintf(list->paths[list->count], 256, "%s", raw_path);
                 snprintf(list->names[list->count], 64, "%s", ent->d_name);
+                list->devs[list->count] = st.st_dev;
+                list->inos[list->count] = st.st_ino;
                 list->count++;
             }
         }
