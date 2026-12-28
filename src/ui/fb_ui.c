@@ -304,22 +304,22 @@ static void draw_header(const char* title, const char* status) {
 }
 
 static bool is_key_up(uint16_t k) {
-    return k == KEY_UP || k == KEY_F || k == KEY_W || k == KEY_SEMICOLON || k == KEY_K;
+    return k == KEY_UP || k == KEY_F;
 }
 static bool is_key_down(uint16_t k) {
-    return k == KEY_DOWN || k == KEY_X || k == KEY_S || k == KEY_DOT || k == KEY_J;
+    return k == KEY_DOWN || k == KEY_X;
 }
 static bool is_key_left(uint16_t k) {
-    return k == KEY_LEFT || k == KEY_Z || k == KEY_A || k == KEY_COMMA || k == KEY_H;
+    return k == KEY_LEFT || k == KEY_Z;
 }
 static bool is_key_right(uint16_t k) {
-    return k == KEY_RIGHT || k == KEY_C || k == KEY_D || k == KEY_SLASH || k == KEY_L;
+    return k == KEY_RIGHT || k == KEY_C;
 }
 static bool is_key_ok(uint16_t k) {
     return k == KEY_ENTER || k == KEY_KPENTER || k == KEY_SPACE;
 }
 static bool is_key_back(uint16_t k) {
-    return k == KEY_ESC || k == KEY_GRAVE;
+    return k == KEY_ESC;
 }
 
 static void ui_enter_barcode(char barcode[18]) {
@@ -375,7 +375,7 @@ static void ui_send_bmp(const char* barcode, char status[64]) {
     int sel = 0;
     uint8_t page = 0;
     while(1) {
-        draw_header("TagTinker - Select BMP", "Up/Dn=File  L/R=Page  Enter=TX  Esc=Back");
+        draw_header("TagTinker - Select BMP", "F/X:File  Z/C:Page  Enter:TX  Esc:Back");
         for(int i = 0; i < list.count && i < 7; i++) {
             int y = 26 + i * 16;
             if(i == sel) fill_rect(4, y - 2, 162, 12, COL_PANEL);
@@ -509,16 +509,17 @@ int tagtinker_ui_run(bool ir_ready) {
         snprintf(items[5], 48, "Target: Ping / Wakeup (400)");
         snprintf(items[6], 48, "Quit");
 
-        draw_header("TagTinker Cardputer Zero", status);
+        draw_header("TagTinker Cardputer Zero", "F/X:Nav  Z/C:Opt  Enter:OK  Esc:Exit");
+        draw_str(6, 23, status, COL_WARN, 1);
         for(int i = 0; i < item_count; i++) {
-            int y = 24 + i * 16;
+            int y = 37 + i * 16;
             if(i == sel) fill_rect(6, y - 2, UI_W - 12, 12, COL_PANEL);
             draw_str(12, y, items[i], i == sel ? COL_ACCENT : COL_TEXT, 1);
         }
         fb_flush();
 
         uint16_t k = wait_key(NULL);
-        if(is_key_back(k) || k == KEY_Q) break;
+        if(is_key_back(k)) break;
         if(is_key_up(k)) sel = (sel + item_count - 1) % item_count;
         else if(is_key_down(k)) sel = (sel + 1) % item_count;
         else if(is_key_left(k)) {

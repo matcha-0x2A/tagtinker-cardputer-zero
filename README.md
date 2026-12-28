@@ -58,11 +58,11 @@ Launch from the **TagTinker** icon in the Cardputer Zero launcher, or from a she
 sudo tagtinker ui
 ```
 
-Controls on the Cardputer Zero keyboard:
-- **Up / Down**: `f` / `x` (also `Up` / `Down`, `w` / `s`, `k` / `j`, `;` / `.`)
-- **Left / Right** (LED color, page number): `z` / `c` (also `Left` / `Right`, `a` / `d`, `h` / `l`, `,` / `/`)
+Controls on the Cardputer Zero keyboard (per `CP0_keys.md`):
+- **Up / Down**: `f` / `x` (or `Fn+f` / `Fn+x` = `Up` / `Down`)
+- **Left / Right** (LED color, page number): `z` / `c` (or `Fn+z` / `Fn+c` = `Left` / `Right`)
 - **Select / Transmit**: `Enter` or `Space`
-- **Back / Quit**: `~` (`` ` ``), `Esc`, or `q`
+- **Back / Quit**: `Esc`
 
 The BMP selector scans `.` and `../etiquette` for `.bmp` files and renders a live preview on the 320x170 screen before transmitting.
 
