@@ -31,9 +31,10 @@ install: $(TARGET)
 	install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/$(TARGET)
 
 install-applaunch: install
-	install -d $(DESTDIR)/usr/share/APPLaunch/applications $(DESTDIR)/usr/share/APPLaunch/share/images
+	install -d $(DESTDIR)/usr/share/APPLaunch/applications $(DESTDIR)/usr/share/APPLaunch/share/images $(DESTDIR)/etc/sudoers.d
 	install -m 644 assets/tagtinker.desktop $(DESTDIR)/usr/share/APPLaunch/applications/tagtinker.desktop
 	install -m 644 assets/tagtinker.png $(DESTDIR)/usr/share/APPLaunch/share/images/tagtinker.png
+	install -m 440 assets/tagtinker.sudoers $(DESTDIR)/etc/sudoers.d/tagtinker
 
 install-deps:
 	apt-get update && apt-get install -y zbar-tools

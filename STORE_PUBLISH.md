@@ -8,6 +8,7 @@ Ce guide résume les étapes et prérequis pour soumettre `tagtinker` au catalog
   - `/usr/bin/tagtinker`
   - `/usr/share/APPLaunch/applications/tagtinker.desktop`
   - `/usr/share/APPLaunch/share/images/tagtinker.png` (icône 100x100 RGBA)
+  - `/etc/sudoers.d/tagtinker` (`%gpio ALL=(root) NOPASSWD: /usr/bin/tagtinker ui`)
 - CI/CD GitHub Actions ([release.yml](.github/workflows/release.yml)) :
   - Compile et teste en `--dry-run` (`make test`).
   - Cross-compile en `arm64` et produit l'artifact `.deb` sur chaque push sur `main`.
