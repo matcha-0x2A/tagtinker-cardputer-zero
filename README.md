@@ -1,6 +1,6 @@
 # TagTinker for M5Stack Cardputer Zero
 
-100 % native Linux C11 port of [TagTinker](https://github.com/i12bp8/TagTinker) / [TagTinker-Enhanced](https://github.com/GlitchDaBest/TagTinker-Enhanced) for the **M5Stack Cardputer Zero** (Raspberry Pi Compute Module 0 / BCM2837).
+100 % native Linux C11 port of [TagTinker](https://github.com/i12bp8/TagTinker) / [TagTinker-Enhanced](https://github.com/GlitchDaBest/TagTinker-Enhanced) for the **[M5Stack Cardputer Zero](https://github.com/m5stack/CardputerZeroRepository)** (Raspberry Pi Compute Module 0 / BCM2837).
 
 No external microcontroller, no LIRC jitter, no external dependencies beyond `libc` and `libm`.
 
@@ -23,9 +23,9 @@ On the Cardputer Zero, the built-in IR TX LED is wired to **GPIO12**, which maps
 
 ## Install
 
-### Option 1 - Prebuilt `.deb` package (GitHub Releases / CI)
+### Option 1 - Official Cardputer Zero Repository / Prebuilt `.deb`
 
-Download `tagtinker_<version>_arm64.deb` from [Releases](https://github.com/matcha-0x2A/tagtinker-cardputer-zero/releases) and install on the Cardputer Zero:
+Published in the official **[M5Stack CardputerZeroRepository](https://github.com/m5stack/CardputerZeroRepository)**, or download `tagtinker_<version>_arm64.deb` from [Releases](https://github.com/matcha-0x2A/tagtinker-cardputer-zero/releases) and install on the Cardputer Zero:
 
 ```bash
 sudo dpkg -i tagtinker_*_arm64.deb
